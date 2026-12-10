@@ -10,6 +10,12 @@ function safeCreateIcons() {
 
 safeCreateIcons();
 
+// MEJORA-V2: escapa texto de usuario al pintarlo en el DOM (evita HTML inyectado
+// desde notas/nombres). Los datos guardados en Firestore no se modifican.
+function escapeHtml(v) {
+    return String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 const firebaseConfig = {
     apiKey: "AIzaSyCZO4i0vQbMxdY3DMmfnbnoNOmTBDCiE0U",
     authDomain: "athleticstracker-15125.firebaseapp.com",
@@ -436,6 +442,85 @@ const RANK_TIERS = [
 ];
 
 // ==========================================
+// RONDA 2: gimnasio estilo Symmetry, ejercicios de tiempo,
+// temporizador por hora de fin y borrador local.
+// Todo lo nuevo en Firestore es OPCIONAL; los borradores y los
+// temporizadores viven SOLO en localStorage, nunca en la nube.
+// ==========================================
+const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
+const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
+const EXERCISE_GROUPS_KEY = 'athleticsPro_exerciseGroups_v1';
+
+// Grupos por parte del cuerpo (solo UI; el sistema de rangos sigue
+// usando getExerciseProfile(), que NO se toca).
+const EXERCISE_GROUPS = {
+    'Piernas': ['Sentadilla Profunda', 'Sentadilla Frontal', 'Sentadilla Goblet', 'Sentadilla Búlgara', 'Peso Muerto', 'Peso Muerto Rumano', 'Hip Thrust', 'Prensa de Piernas', 'Zancadas', 'Curl Femoral', 'Extensión de Cuádriceps', 'Elevación de Gemelos'],
+    'Pecho': ['Press Banca', 'Press Banca Inclinado', 'Press con Mancuernas', 'Aperturas con Mancuernas', 'Fondos en Paralelas'],
+    'Espalda': ['Remo con Barra', 'Remo con Mancuerna', 'Dominadas', 'Jalón al Pecho', 'Remo en Polea'],
+    'Hombros': ['Press Militar', 'Elevaciones Laterales', 'Face Pull'],
+    'Brazos': ['Curl de Bíceps', 'Curl Martillo', 'Extensión de Tríceps', 'Press Francés'],
+    'Core': ['Plancha', 'Plancha Lateral', 'Hollow Hold', 'Crunch Abdominal', 'Rueda Abdominal'],
+    'Full Body / Otros': ['Power Clean', 'Arranque', 'Kettlebell Swing', 'Thrusters', 'Burpees']
+};
+const GROUP_ORDER = Object.keys(EXERCISE_GROUPS);
+const EXERCISE_GROUP_MAP = {};
+Object.entries(EXERCISE_GROUPS).forEach(([g, list]) => list.forEach(e => { EXERCISE_GROUP_MAP[e] = g; }));
+// Catálogo base: los 7 originales + habituales de atletismo/fuerza.
+const BASE_EXERCISES = GROUP_ORDER.flatMap(g => EXERCISE_GROUPS[g]);
+
+function normalizeSearch(str) {
+    return String(str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+// Filtra ejercicios por texto (sin tildes, insensible a mayúsculas).
+function filterExercises(names, query) {
+    const q = normalizeSearch(query).trim();
+    if (!q) return [...names];
+    return names.filter(n => normalizeSearch(n).includes(q));
+}
+// Agrupa una lista de ejercicios por parte del cuerpo; lo no clasificado
+// va a "Full Body / Otros". customMap: {nombre: grupo} de localStorage.
+function groupExercises(names, customMap = {}) {
+    const buckets = {};
+    GROUP_ORDER.forEach(g => { buckets[g] = []; });
+    (names || []).forEach(n => {
+        const g = EXERCISE_GROUP_MAP[n] || customMap[n] || 'Full Body / Otros';
+        if (!buckets[g]) buckets[g] = [];
+        buckets[g].push(n);
+    });
+    return GROUP_ORDER.filter(g => buckets[g].length).map(g => ({ group: g, items: buckets[g] }));
+}
+// Opciones <optgroup> para un <select>, con buscador opcional.
+function exerciseOptionsHTML(names, selected, query = '', customMap = {}) {
+    const list = filterExercises(names, query);
+    return groupExercises(list, customMap).map(({ group, items }) =>
+        `<optgroup label="${group}">` + items.map(ej =>
+            `<option value="${ej}" ${ej === selected ? 'selected' : ''}>${ej}</option>`).join('') + `</optgroup>`
+    ).join('');
+}
+function fmtMMSS(totalSec) {
+    const sec = Math.max(0, Math.round(totalSec || 0));
+    return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+}
+// ¿Es una serie de tiempo? Campo OPCIONAL tiempoSeg (segundos).
+function isTimeSeries(s) { return !!(s && s.tiempoSeg != null && parseFloat(s.tiempoSeg) > 0); }
+function timeSeriesTotal(series) {
+    return (series || []).reduce((a, s) => a + (isTimeSeries(s) ? parseFloat(s.tiempoSeg) || 0 : 0), 0);
+}
+// Restante de un descanso por hora de fin (segundos, entero hacia arriba).
+// paused=true -> devuelve lo guardado al pausar, sin importar la hora.
+function computeRestRemaining(endTs, nowTs, paused, pausedRemaining) {
+    if (paused) return Math.max(0, Math.round(pausedRemaining || 0));
+    if (!endTs) return 0;
+    return Math.max(0, Math.ceil((endTs - nowTs) / 1000));
+}
+// Catálogo guardado + ejercicios base que falten (sin borrar los del usuario).
+function mergeCatalogue(stored) {
+    const list = Array.isArray(stored) && stored.length ? [...stored] : [...BASE_EXERCISES];
+    BASE_EXERCISES.forEach(e => { if (!list.includes(e)) list.push(e); });
+    return list;
+}
+
+// ==========================================
 // APLICACIÓN PRINCIPAL (TRACKER)
 // ==========================================
 class AthleticsApp {
@@ -459,7 +544,20 @@ class AthleticsApp {
         this.restRemaining = 0;
         this.restTotal = 90;
         this.restPaused = false;
+        // RONDA 2: descanso por hora de fin (sobrevive al 2º plano).
+        this.restEndTimestamp = null;
+        this.restPausedRemaining = 0;
+        this.restExerciseName = 'Descanso';
+        this._wakeLock = null;
+        this._draftSaveTimer = null;
+        this._setTimerInterval = null; // tick de cronometros de series de tiempo
+        this._customGroups = {}; // {nombre: grupo}, SOLO localStorage.
+        try { this._customGroups = JSON.parse(localStorage.getItem(EXERCISE_GROUPS_KEY) || '{}') || {}; } catch (e) { this._customGroups = {}; }
         this.lastSummaryText = '';
+        // MEJORA-V2: estado solo en memoria, nunca se guarda en Firestore.
+        this.filters = { especifico: '', gym: '', tests: '', competiciones: '', dashboard: '' };
+        this.editing = { type: null, id: null };
+        this._gymTopCache = null;
         
         const today = new Date().toISOString().split('T')[0];
         ['esp-fecha', 'gym-fecha', 'test-gym-fecha', 'test-lanz-fecha', 'comp-fecha'].forEach(id => {
@@ -475,7 +573,7 @@ class AthleticsApp {
             userName: "",
             bodyWeight: 75,
             especifico: [], gym: [], tests: [], competiciones: [], rmBase: {},
-            ejerciciosCatalogo: ['Sentadilla Profunda', 'Press Banca', 'Peso Muerto', 'Power Clean', 'Hip Thrust', 'Sentadilla Búlgara', 'Press Militar'],
+            ejerciciosCatalogo: [...BASE_EXERCISES],
             customRoutines: [],
             arcadeRecords: {}
         };
@@ -524,6 +622,7 @@ class AthleticsApp {
 
                 this.renderAll();
                 this.resetGymFormToDefault();
+                this.checkGymDraft();
             } else {
                 this.currentUser = null;
                 this.resetData();
@@ -553,6 +652,20 @@ class AthleticsApp {
                 }
             }
         });
+
+        // RONDA 2: al volver a primer plano el descanso y el reloj se
+        // recalculan desde su hora de fin/inicio (no desde un contador).
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) {
+                this.updateRestTimerUI();
+                if (this.restEndTimestamp && !this.restPaused && computeRestRemaining(this.restEndTimestamp, Date.now(), false, 0) <= 0) this.finishRestTimer();
+                this.requestWakeLock();
+            }
+        });
+        // RONDA 2: cualquier cambio en el formulario de gym alimenta el borrador.
+        document.getElementById('form-gym')?.addEventListener('input', () => this.scheduleDraftSave());
+        document.getElementById('form-gym')?.addEventListener('change', () => this.scheduleDraftSave());
+        this.restoreRestTimer();
 
         document.getElementById('form-especifico')?.addEventListener('submit', (e) => { e.preventDefault(); this.saveEspecifico(); });
         document.getElementById('form-gym')?.addEventListener('submit', (e) => { e.preventDefault(); this.saveGym(); });
@@ -586,12 +699,14 @@ class AthleticsApp {
             this.resetGymFormToDefault();
         }
 
+        document.getElementById('gym-draft-banner')?.classList.add('hidden');
         this.startSessionClock();
         this.showToast("⏱️ ¡Entrenamiento iniciado! Cronómetro en marcha");
     }
 
     cancelGymWorkout() {
         if (!confirm("¿Cancelar el entrenamiento actual? Se descartarán las series sin guardar.")) return;
+        this.clearGymDraft();
         this.stopSessionClock();
         this.stopRestTimer();
         this.isWorkoutActive = false;
@@ -602,9 +717,12 @@ class AthleticsApp {
         this.showToast("Entrenamiento cancelado");
     }
 
-    startSessionClock() {
+    startSessionClock(startTs = null) {
         this.stopSessionClock();
-        this.sessionStartTimestamp = Date.now();
+        // RONDA 2: si se pasa una hora de inicio (restaurar borrador) se
+        // respeta; si no, empieza ahora. El reloj es Date.now() - inicio,
+        // asi que no se desvia en segundo plano.
+        this.sessionStartTimestamp = startTs || Date.now();
         this.sessionClockInterval = setInterval(() => {
             const el = document.getElementById('gym-session-timer');
             if (!el || !this.sessionStartTimestamp) return;
@@ -621,6 +739,140 @@ class AthleticsApp {
         this.sessionStartTimestamp = null;
         const el = document.getElementById('gym-session-timer');
         if (el) el.textContent = '00:00';
+    }
+
+    // ==========================================
+    // RONDA 2: BORRADOR DEL ENTRENO (solo localStorage)
+    // El entreno en curso se guarda solo en el movil cada vez que
+    // cambia algo. NUNCA se sube a Firestore hasta pulsar Guardar,
+    // asi que un borrador a medias no puede sobrescribir la nube.
+    // ==========================================
+    scheduleDraftSave() {
+        if (!this.isWorkoutActive || this.editing?.type === 'gym') return;
+        if (this._draftSaveTimer) clearTimeout(this._draftSaveTimer);
+        this._draftSaveTimer = setTimeout(() => {
+            const draft = this.collectGymDraft();
+            try {
+                if (draft) localStorage.setItem(GYM_DRAFT_KEY, JSON.stringify(draft));
+                else localStorage.removeItem(GYM_DRAFT_KEY);
+            } catch (e) {}
+        }, 400);
+    }
+
+    collectGymDraft() {
+        if (!this.isWorkoutActive) return null;
+        const ejercicios = [];
+        document.querySelectorAll('#gym-ejercicios-container .gym-ex-card').forEach(card => {
+            const ejNombre = card.querySelector('.gym-ej-nombre')?.value;
+            if (!ejNombre) return;
+            const series = [];
+            card.querySelectorAll('.serie-row').forEach(row => {
+                const setType = row.dataset.settype || 'normal';
+                const done = row.dataset.done === 'true';
+                if (!row.querySelector('.serie-kg')) {
+                    series.push({ tiempoSeg: Math.round(this.getRowTimeSec(row)), type: setType, done });
+                } else {
+                    series.push({
+                        kg: row.querySelector('.serie-kg').value,
+                        reps: row.querySelector('.serie-reps').value,
+                        type: setType, done
+                    });
+                }
+            });
+            ejercicios.push({
+                ejercicio: ejNombre,
+                rest: card.querySelector('.gym-ex-rest')?.value || '90',
+                tipo: this.cardExerciseType(card),
+                series
+            });
+        });
+        const nombre = document.getElementById('gym-nombre')?.value || '';
+        const hasData = ejercicios.some(e => e.series.some(sv =>
+            (sv.kg && parseFloat(sv.kg) > 0) || (sv.reps && parseInt(sv.reps) > 0) || (sv.tiempoSeg && sv.tiempoSeg > 0)));
+        if (!hasData && !nombre) return null;
+        const restSnap = (this.restEndTimestamp || this.restPaused) ? {
+            endTs: this.restEndTimestamp, total: this.restTotal,
+            exercise: this.restExerciseName, paused: this.restPaused,
+            pausedRemaining: this.restPausedRemaining
+        } : null;
+        return {
+            v: 1, savedAt: Date.now(),
+            fecha: document.getElementById('gym-fecha')?.value || '',
+            nombre, sessionStartTimestamp: this.sessionStartTimestamp,
+            ejercicios, rest: restSnap
+        };
+    }
+
+    clearGymDraft() {
+        if (this._draftSaveTimer) clearTimeout(this._draftSaveTimer);
+        this._pendingDraft = null;
+        try { localStorage.removeItem(GYM_DRAFT_KEY); } catch (e) {}
+        document.getElementById('gym-draft-banner')?.classList.add('hidden');
+    }
+
+    checkGymDraft() {
+        if (!this.currentUser) return;
+        let draft = null;
+        try { draft = JSON.parse(localStorage.getItem(GYM_DRAFT_KEY) || 'null'); } catch (e) {}
+        // Nunca restaurar encima de una edicion: el borrador solo vale
+        // para entrenos nuevos (collectGymDraft ya no lo crea editando).
+        if (!draft || !Array.isArray(draft.ejercicios) || !draft.ejercicios.length) return;
+        this._pendingDraft = draft;
+        const banner = document.getElementById('gym-draft-banner');
+        const text = document.getElementById('gym-draft-text');
+        if (!banner) return;
+        const when = draft.savedAt ? new Date(draft.savedAt).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+        if (text) text.textContent = `Entreno sin terminar${draft.nombre ? ` «${draft.nombre}»` : ''} · ${draft.ejercicios.length} ejercicio(s)${when ? ` · guardado ${when}` : ''}.`;
+        banner.classList.remove('hidden');
+    }
+
+    restoreGymDraft() {
+        const draft = this._pendingDraft;
+        if (!draft) return;
+        document.getElementById('gym-draft-banner')?.classList.add('hidden');
+        this.isWorkoutActive = true;
+        document.getElementById('gym-preworkout-launcher')?.classList.add('hidden');
+        document.getElementById('gym-active-workspace')?.classList.remove('hidden');
+        if (draft.fecha) document.getElementById('gym-fecha').value = draft.fecha;
+        document.getElementById('gym-nombre').value = draft.nombre || '';
+        const container = document.getElementById('gym-ejercicios-container');
+        if (container) container.innerHTML = '';
+        (draft.ejercicios || []).forEach(ej => {
+            this.agregarEjercicioGym(ej.ejercicio, ej.series || [], ej.rest || '90', ej.tipo || null);
+        });
+        this.startSessionClock(draft.sessionStartTimestamp || Date.now());
+        // Descanso que estaba activo al salir: se restaura con su hora de fin.
+        if (draft.rest) {
+            this.restTotal = draft.rest.total || 90;
+            this.restExerciseName = draft.rest.exercise || 'Descanso';
+            if (draft.rest.paused) {
+                this.restPaused = true;
+                this.restPausedRemaining = draft.rest.pausedRemaining || 0;
+                this.restEndTimestamp = null;
+                document.getElementById('rest-timer-bar')?.classList.remove('hidden');
+                const exLabel = document.getElementById('rest-timer-exercise');
+                if (exLabel) exLabel.textContent = this.restExerciseName;
+                this.updateRestTimerUI();
+                this.persistRestTimer();
+            } else if (draft.rest.endTs && draft.rest.endTs > Date.now()) {
+                this.restPaused = false;
+                this.restEndTimestamp = draft.rest.endTs;
+                document.getElementById('rest-timer-bar')?.classList.remove('hidden');
+                const exLabel = document.getElementById('rest-timer-exercise');
+                if (exLabel) exLabel.textContent = this.restExerciseName;
+                this.updateRestTimerUI();
+                this.persistRestTimer();
+                this.startRestTick();
+                this.requestWakeLock();
+            }
+        }
+        this.updateLiveGymStats();
+        this.showToast('Entreno recuperado donde lo dejaste', 'success');
+    }
+
+    discardGymDraft() {
+        this.clearGymDraft();
+        this.showToast('Borrador descartado', 'info');
     }
 
     // ==========================================
@@ -658,6 +910,7 @@ class AthleticsApp {
                 ses.ejercicios?.forEach(e => {
                     if (e.ejercicio === ejName) {
                         e.series?.forEach(s => {
+                            if (isTimeSeries(s)) return; // plancha, etc.: sin 1RM
                             const est = (parseFloat(s.kg) || 0) * (1 + 0.0333 * (parseInt(s.reps) || 0));
                             if (est > best) best = est;
                         });
@@ -845,35 +1098,114 @@ class AthleticsApp {
     // ==========================================
     // TEMPORIZADOR DE DESCANSO
     // ==========================================
+    // ==========================================
+    // TEMPORIZADOR DE DESCANSO (RONDA 2: por hora de fin)
+    // El resto se calcula como horaFin - ahora, asi que aunque el
+    // navegador pause los intervalos en 2º plano o con la pantalla
+    // apagada, al volver el tiempo que queda es el correcto.
+    // Estado persistido en localStorage (REST_TIMER_KEY), nunca en Firestore.
+    // ==========================================
+    persistRestTimer() {
+        try {
+            if (!this.restEndTimestamp && !this.restPaused) { localStorage.removeItem(REST_TIMER_KEY); return; }
+            localStorage.setItem(REST_TIMER_KEY, JSON.stringify({
+                endTs: this.restEndTimestamp, total: this.restTotal,
+                exercise: this.restExerciseName, paused: this.restPaused,
+                pausedRemaining: this.restPausedRemaining
+            }));
+        } catch (e) {}
+    }
+
+    async requestWakeLock() {
+        try {
+            if ('wakeLock' in navigator && this.restEndTimestamp && !this.restPaused) {
+                this._wakeLock = await navigator.wakeLock.request('screen');
+            }
+        } catch (e) { this._wakeLock = null; }
+    }
+
+    releaseWakeLock() {
+        try { if (this._wakeLock) { this._wakeLock.release(); } } catch (e) {}
+        this._wakeLock = null;
+    }
+
+    restoreRestTimer() {
+        let saved = null;
+        try { saved = JSON.parse(localStorage.getItem(REST_TIMER_KEY) || 'null'); } catch (e) {}
+        if (!saved) return;
+        this.restTotal = saved.total || 90;
+        this.restExerciseName = saved.exercise || 'Descanso';
+        if (saved.paused) {
+            this.restPaused = true;
+            this.restPausedRemaining = Math.max(0, Math.round(saved.pausedRemaining || 0));
+            this.restEndTimestamp = null;
+            const bar = document.getElementById('rest-timer-bar');
+            if (bar) bar.classList.remove('hidden');
+            const exLabel = document.getElementById('rest-timer-exercise');
+            if (exLabel) exLabel.textContent = this.restExerciseName;
+            this.updateRestTimerUI();
+            return;
+        }
+        if (saved.endTs && saved.endTs > Date.now()) {
+            this.restPaused = false;
+            this.restEndTimestamp = saved.endTs;
+            const bar = document.getElementById('rest-timer-bar');
+            if (bar) bar.classList.remove('hidden');
+            const exLabel = document.getElementById('rest-timer-exercise');
+            if (exLabel) exLabel.textContent = this.restExerciseName;
+            this.updateRestTimerUI();
+            this.startRestTick();
+            this.requestWakeLock();
+        } else {
+            try { localStorage.removeItem(REST_TIMER_KEY); } catch (e) {}
+        }
+    }
+
+    startRestTick() {
+        if (this.restInterval) clearInterval(this.restInterval);
+        this.restInterval = setInterval(() => {
+            this.updateRestTimerUI();
+            if (!this.restPaused && this.restEndTimestamp && computeRestRemaining(this.restEndTimestamp, Date.now(), false, 0) <= 0) {
+                this.finishRestTimer();
+            }
+        }, 250);
+    }
+
+    finishRestTimer() {
+        if (this.restInterval) clearInterval(this.restInterval);
+        this.restInterval = null;
+        this.restEndTimestamp = null;
+        this.restRemaining = 0;
+        this.updateRestTimerUI();
+        sfx.playTimerEnd();
+        if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+        this.showToast(`⏰ ¡Descanso terminado! Siguiente serie de ${this.restExerciseName}`);
+        try { localStorage.removeItem(REST_TIMER_KEY); } catch (e) {}
+        this.releaseWakeLock();
+        setTimeout(() => this.stopRestTimer(), 2500);
+    }
+
     startRestTimer(seconds, exerciseName = 'Descanso') {
         const sec = parseInt(seconds) || 90;
         if (this.restInterval) clearInterval(this.restInterval);
 
         this.restTotal = sec;
-        this.restRemaining = sec;
+        this.restExerciseName = exerciseName || 'Descanso';
         this.restPaused = false;
+        this.restPausedRemaining = 0;
+        // Hora de fin, no contador: esto es lo que sobrevive al 2º plano.
+        this.restEndTimestamp = Date.now() + sec * 1000;
+        this.restRemaining = sec;
 
         const bar = document.getElementById('rest-timer-bar');
         const exLabel = document.getElementById('rest-timer-exercise');
         if (bar) bar.classList.remove('hidden');
-        if (exLabel) exLabel.textContent = exerciseName;
+        if (exLabel) exLabel.textContent = this.restExerciseName;
 
         this.updateRestTimerUI();
-
-        this.restInterval = setInterval(() => {
-            if (this.restPaused) return;
-            this.restRemaining--;
-            this.updateRestTimerUI();
-
-            if (this.restRemaining <= 0) {
-                clearInterval(this.restInterval);
-                this.restInterval = null;
-                sfx.playTimerEnd();
-                if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
-                this.showToast(`⏰ ¡Descanso terminado! Siguiente serie de ${exerciseName}`);
-                setTimeout(() => this.stopRestTimer(), 2500);
-            }
-        }, 1000);
+        this.persistRestTimer();
+        this.startRestTick();
+        this.requestWakeLock();
     }
 
     updateRestTimerUI() {
@@ -882,10 +1214,10 @@ class AthleticsApp {
         const pauseBtn = document.getElementById('btn-rest-pause');
         if (!display || !progress) return;
 
+        // Recalcula siempre desde la hora de fin (o lo guardado al pausar).
+        this.restRemaining = computeRestRemaining(this.restEndTimestamp, Date.now(), this.restPaused, this.restPausedRemaining);
         const safeRem = Math.max(0, this.restRemaining);
-        const mins = String(Math.floor(safeRem / 60)).padStart(2, '0');
-        const secs = String(safeRem % 60).padStart(2, '0');
-        display.textContent = `${mins}:${secs}`;
+        display.textContent = fmtMMSS(safeRem);
 
         const pct = this.restTotal > 0 ? Math.max(0, Math.min(100, (safeRem / this.restTotal) * 100)) : 0;
         progress.style.width = `${pct}%`;
@@ -909,19 +1241,54 @@ class AthleticsApp {
     }
 
     adjustRestTimer(delta) {
-        this.restRemaining = Math.max(5, this.restRemaining + delta);
-        if (this.restRemaining > this.restTotal) this.restTotal = this.restRemaining;
+        // Ajustar mueve la hora de fin (o lo guardado en pausa), no un contador.
+        if (this.restPaused) {
+            this.restPausedRemaining = Math.max(5, this.restPausedRemaining + delta);
+            if (this.restPausedRemaining > this.restTotal) this.restTotal = this.restPausedRemaining;
+        } else if (this.restEndTimestamp) {
+            const now = Date.now();
+            let newEnd = this.restEndTimestamp + delta * 1000;
+            if (newEnd - now < 5000) newEnd = now + 5000;
+            this.restEndTimestamp = newEnd;
+            const rem = computeRestRemaining(this.restEndTimestamp, now, false, 0);
+            if (rem > this.restTotal) this.restTotal = rem;
+        } else {
+            return;
+        }
+        this.persistRestTimer();
         this.updateRestTimerUI();
     }
 
     toggleRestTimer() {
-        this.restPaused = !this.restPaused;
+        if (!this.restEndTimestamp && !this.restPaused) return;
+        if (this.restPaused) {
+            // Reanudar: nueva hora de fin con lo que quedaba al pausar.
+            this.restEndTimestamp = Date.now() + this.restPausedRemaining * 1000;
+            this.restPaused = false;
+            this.restPausedRemaining = 0;
+            this.startRestTick();
+            this.requestWakeLock();
+        } else {
+            // Pausar: guarda lo que queda y para el tick (la hora de fin ya no vale).
+            this.restPausedRemaining = computeRestRemaining(this.restEndTimestamp, Date.now(), false, 0);
+            this.restPaused = true;
+            this.restEndTimestamp = null;
+            if (this.restInterval) clearInterval(this.restInterval);
+            this.restInterval = null;
+            this.releaseWakeLock();
+        }
+        this.persistRestTimer();
         this.updateRestTimerUI();
     }
 
     stopRestTimer() {
         if (this.restInterval) clearInterval(this.restInterval);
         this.restInterval = null;
+        this.restEndTimestamp = null;
+        this.restPaused = false;
+        this.restPausedRemaining = 0;
+        this.releaseWakeLock();
+        try { localStorage.removeItem(REST_TIMER_KEY); } catch (e) {}
         document.getElementById('rest-timer-bar')?.classList.add('hidden');
     }
 
@@ -947,7 +1314,167 @@ class AthleticsApp {
         this.updateLiveGymStats();
     }
 
-    agregarEjercicioGym(presetExercise = null, presetSeries = null, presetRest = null) {
+    // ==========================================
+    // RONDA 2: helpers de gimnasio (selector, tiempo, rangos)
+    // ==========================================
+    cardExerciseType(card) { return card?.dataset?.exType || 'peso'; }
+
+    isTimeExerciseName(name) {
+        return ['Plancha', 'Plancha Lateral', 'Hollow Hold'].includes(name);
+    }
+
+    // Barra de progreso al siguiente rango (Symmetry): usa el rango ya
+    // calculado por calculateExerciseRank(); aqui solo se muestra.
+    rankProgressHTML(rank, best1RM) {
+        if (!rank || rank.index < 0) {
+            return `<div class="flex items-center justify-between gap-2 text-[11px]"><span class="text-zinc-400">Sin rango aún</span><span class="font-bold text-zinc-300">Próximo objetivo: ${rank?.nextTargetKg || 0} kg de 1RM</span></div><div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden mt-1.5"><div class="h-full bg-zinc-600 rounded-full" style="width: 4%"></div></div>`;
+        }
+        if (rank.index >= RANK_TIERS.length - 1) {
+            return `<div class="flex items-center justify-between gap-2 text-[11px]"><span class="font-black" style="color: ${rank.color}">${rank.name} · ¡Rango máximo!</span><span class="font-bold text-zinc-300">1RM ${best1RM} kg</span></div><div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden mt-1.5"><div class="h-full rounded-full" style="width: 100%; background: ${rank.color}"></div></div>`;
+        }
+        const next = RANK_TIERS[rank.index + 1];
+        const falta = Math.max(0, Math.round((rank.nextTargetKg || 0) - (best1RM || 0)));
+        return `<div class="flex items-center justify-between gap-2 text-[11px]"><span class="font-bold" style="color: ${rank.color}">${rank.name} · ${rank.progress}% a ${next.name}</span><span class="font-bold text-zinc-300">Faltan ${falta} kg de 1RM</span></div><div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden mt-1.5"><div class="h-full rounded-full transition-all" style="width: ${rank.progress}%; background: ${rank.color}"></div></div>`;
+    }
+
+    updateCardRank(card, effective1RM = null) {
+        if (!card) return;
+        const pill = card.querySelector('.gym-ex-rank-pill');
+        const prog = card.querySelector('.gym-rank-progress');
+        const ejName = card.querySelector('.gym-ej-nombre')?.value;
+        if (!ejName) return;
+        if (this.cardExerciseType(card) === 'tiempo') {
+            if (pill) { pill.textContent = 'Tiempo · sin rango'; pill.style.background = 'rgba(39,39,42,0.5)'; pill.style.color = '#a1a1aa'; pill.style.borderColor = '#3f3f46'; }
+            if (prog) prog.innerHTML = `<div class="text-[11px] text-zinc-400">Ejercicio de tiempo: no usa 1RM ni rangos. Cronometra cada serie.</div>`;
+            return;
+        }
+        const best1RM = effective1RM != null ? effective1RM : this.getBest1RMForExercise(ejName);
+        const rank = this.calculateExerciseRank(ejName, best1RM, this.data.bodyWeight);
+        if (pill) {
+            pill.className = `gym-ex-rank-pill text-[10px] font-black px-2.5 py-1 rounded-md uppercase ${rank.isOlympic ? 'rank-olympic-pill' : ''}`;
+            pill.style.background = rank.bg; pill.style.color = rank.color; pill.style.borderColor = rank.border;
+            pill.textContent = `${rank.name} ${best1RM > 0 ? `· 1RM ${best1RM}kg` : ''}`;
+        }
+        if (prog) prog.innerHTML = this.rankProgressHTML(rank, best1RM);
+    }
+
+    // Buscador del selector de ejercicio: solo reescribe el <select>,
+    // el input conserva el foco.
+    onGymExerciseSearch(inputEl) {
+        const card = inputEl.closest('.gym-ex-card');
+        const sel = card?.querySelector('.gym-ej-nombre');
+        if (!sel) return;
+        const prev = sel.value;
+        sel.innerHTML = exerciseOptionsHTML(this.data.ejerciciosCatalogo, prev, inputEl.value, this._customGroups);
+        if (!this.data.ejerciciosCatalogo.includes(sel.value) || !filterExercises(this.data.ejerciciosCatalogo, inputEl.value).includes(prev)) {
+            // Si el ejercicio elegido ya no esta en el filtro, queda el primero.
+            if (sel.options.length) sel.value = sel.options[0].value;
+        }
+        if (sel.value !== prev) this.onGymExerciseChange(sel);
+    }
+
+    onTestExerciseSearch(query) {
+        const sel = document.getElementById('test-gym-ejercicio');
+        if (!sel) return;
+        const prev = sel.value;
+        sel.innerHTML = exerciseOptionsHTML(this.data.ejerciciosCatalogo, prev, query, this._customGroups);
+        if (sel.options.length && !filterExercises(this.data.ejerciciosCatalogo, query).includes(prev)) sel.value = sel.options[0].value;
+    }
+
+    setCardExerciseType(card, type) {
+        if (!card || this.cardExerciseType(card) === type) return;
+        // Cambiar de tipo vacia las series: avisar si ya hay datos tecleados.
+        const hasData = Array.from(card.querySelectorAll('.serie-row')).some(row => {
+            const kg = row.querySelector('.serie-kg');
+            const reps = row.querySelector('.serie-reps');
+            return (kg && kg.value) || (reps && reps.value) || this.getRowTimeSec(row) > 0;
+        });
+        if (hasData && !confirm('Cambiar a ' + (type === 'tiempo' ? 'Tiempo' : 'Peso') + ' vaciará las series de este ejercicio. ¿Seguro?')) return;
+        const count = card.querySelectorAll('.serie-row').length || 1;
+        card.dataset.exType = type;
+        const list = card.querySelector('.gym-series-list');
+        const header = card.querySelector('.gym-series-header');
+        if (header) {
+            header.innerHTML = type === 'tiempo'
+                ? `<div class="col-span-1 text-center">Set</div><div class="col-span-3 text-center">Anterior</div><div class="col-span-4 text-center">Tiempo</div><div class="col-span-4 text-right pr-1">Hecho</div>`
+                : `<div class="col-span-1 text-center">Set</div><div class="col-span-3 text-center">Anterior</div><div class="col-span-3 text-center">Kilos (kg)</div><div class="col-span-2 text-center">Reps</div><div class="col-span-3 text-right pr-1">Hecho / Timer</div>`;
+        }
+        card.querySelectorAll('.gym-type-btn').forEach(b => {
+            const active = b.dataset.extype === type;
+            b.className = `gym-type-btn px-2.5 py-1 text-[11px] font-black rounded-lg border transition ${active ? 'bg-amber-500 text-black border-amber-500' : 'bg-zinc-800 text-zinc-300 border-zinc-700 hover:bg-zinc-700'}`;
+        });
+        if (list) {
+            list.innerHTML = Array.from({ length: count }, (_, i) =>
+                this.buildSerieRowHTML(i + 1, '', '', '--', '', '', type, 0, false, 'normal')).join('');
+        }
+        this.updateCardRank(card);
+        safeCreateIcons();
+        this.updateLiveGymStats();
+        this.scheduleDraftSave();
+    }
+
+    // --- Cronometro de una serie de tiempo (hora de inicio + acumulado) ---
+    getRowTimeSec(row) {
+        if (!row) return 0;
+        const base = parseFloat(row.dataset.timeSec || 0) || 0;
+        if (row.dataset.timeRunning === 'true' && row.dataset.timeStart) {
+            return base + (Date.now() - parseFloat(row.dataset.timeStart)) / 1000;
+        }
+        return base;
+    }
+
+    setRowTimeSec(row, sec) {
+        if (!row) return;
+        row.dataset.timeSec = Math.max(0, Math.round(sec || 0));
+        if (row.dataset.timeRunning === 'true') row.dataset.timeStart = String(Date.now());
+        const disp = row.querySelector('.serie-time-display');
+        if (disp) disp.textContent = fmtMMSS(row.dataset.timeSec);
+    }
+
+    startSetTimerTick() {
+        if (this._setTimerInterval) return;
+        this._setTimerInterval = setInterval(() => {
+            let anyRunning = false;
+            document.querySelectorAll('.serie-row[data-time-running="true"]').forEach(row => {
+                anyRunning = true;
+                const disp = row.querySelector('.serie-time-display');
+                if (disp) disp.textContent = fmtMMSS(this.getRowTimeSec(row));
+            });
+            if (!anyRunning) { clearInterval(this._setTimerInterval); this._setTimerInterval = null; }
+        }, 250);
+    }
+
+    toggleSetTimer(btn) {
+        const row = btn.closest('.serie-row');
+        if (!row) return;
+        if (row.dataset.timeRunning === 'true') {
+            row.dataset.timeSec = Math.max(0, Math.round(this.getRowTimeSec(row)));
+            row.dataset.timeRunning = 'false';
+            row.dataset.timeStart = '0';
+            btn.innerHTML = `<i data-lucide="play" class="w-4 h-4"></i>`;
+            btn.classList.remove('bg-amber-500', 'text-black');
+            btn.classList.add('bg-zinc-800', 'text-amber-400');
+        } else {
+            row.dataset.timeRunning = 'true';
+            row.dataset.timeStart = String(Date.now());
+            btn.innerHTML = `<i data-lucide="pause" class="w-4 h-4"></i>`;
+            btn.classList.add('bg-amber-500', 'text-black');
+            btn.classList.remove('bg-zinc-800', 'text-amber-400');
+            this.startSetTimerTick();
+        }
+        safeCreateIcons();
+        this.scheduleDraftSave();
+    }
+
+    applyPreviousTime(btn, sec) {
+        const row = btn.closest('.serie-row');
+        if (!row || !sec) return;
+        this.setRowTimeSec(row, parseFloat(sec) || 0);
+        this.updateLiveGymStats();
+        this.scheduleDraftSave();
+    }
+
+    agregarEjercicioGym(presetExercise = null, presetSeries = null, presetRest = null, presetType = null) {
         const container = document.getElementById('gym-ejercicios-container');
         if (!container) return;
 
@@ -960,39 +1487,54 @@ class AthleticsApp {
             this.data.ejerciciosCatalogo.push(selectedEj);
         }
 
-        const optionsHTML = this.data.ejerciciosCatalogo.map(ej =>
-            `<option value="${ej}" ${ej === selectedEj ? 'selected' : ''}>${ej}</option>`
-        ).join('');
+        // Tipo: explicito, o por las series que trae, o plancha y similares.
+        const mode = presetType
+            || ((presetSeries || []).some(x => isTimeSeries(x)) ? 'tiempo' : null)
+            || (this.isTimeExerciseName(selectedEj) ? 'tiempo' : 'peso');
 
-        const best1RM = this.getBest1RMForExercise(selectedEj);
-        const rank = this.calculateExerciseRank(selectedEj, best1RM, this.data.bodyWeight);
+        const optionsHTML = exerciseOptionsHTML(this.data.ejerciciosCatalogo, selectedEj, '', this._customGroups);
         const prevSeries = this.getPreviousSetsForExercise(selectedEj);
-        const pillOlympicClass = rank.isOlympic ? 'rank-olympic-pill' : '';
-
-        const div = document.createElement('div');
-        div.className = "gym-ex-card bg-[#1a1a20] p-4 sm:p-5 rounded-xl border border-zinc-800 space-y-3";
 
         const seriesToRender = presetSeries && presetSeries.length > 0
             ? presetSeries
-            : (prevSeries.length > 0 ? prevSeries.map(() => ({ kg: '', reps: '' })) : [{ kg: '', reps: '' }]);
+            : (prevSeries.length > 0
+                ? prevSeries.map(() => mode === 'tiempo' ? { tiempoSeg: 0 } : { kg: '', reps: '' })
+                : (mode === 'tiempo' ? [{ tiempoSeg: 0 }] : [{ kg: '', reps: '' }]));
 
-        const rowsHTML = seriesToRender.map((s, idx) => {
+        const rowsHTML = seriesToRender.map((sv, idx) => {
             const prev = prevSeries[idx];
+            if (mode === 'tiempo') {
+                const prevLabel = prev && isTimeSeries(prev) ? fmtMMSS(prev.tiempoSeg) : '--';
+                return this.buildSerieRowHTML(idx + 1, '', '', prevLabel, '', prev && prev.tiempoSeg ? String(prev.tiempoSeg) : '', 'tiempo', sv.tiempoSeg || 0, sv.done === true, sv.type || 'normal');
+            }
             const prevLabel = prev ? `${prev.kg}kg × ${prev.reps}` : '--';
             const prevKg = prev ? prev.kg : '';
             const prevReps = prev ? prev.reps : '';
-            return this.buildSerieRowHTML(idx + 1, s.kg, s.reps, prevLabel, prevKg, prevReps);
+            return this.buildSerieRowHTML(idx + 1, sv.kg, sv.reps, prevLabel, prevKg, prevReps, 'peso', 0, sv.done === true, sv.type || 'normal');
         }).join('');
+
+        const headerHTML = mode === 'tiempo'
+            ? `<div class="col-span-1 text-center">Set</div><div class="col-span-3 text-center">Anterior</div><div class="col-span-4 text-center">Tiempo</div><div class="col-span-4 text-right pr-1">Hecho</div>`
+            : `<div class="col-span-1 text-center">Set</div><div class="col-span-3 text-center">Anterior</div><div class="col-span-3 text-center">Kilos (kg)</div><div class="col-span-2 text-center">Reps</div><div class="col-span-3 text-right pr-1">Hecho / Timer</div>`;
+
+        const div = document.createElement('div');
+        div.className = "gym-ex-card bg-[#1a1a20] p-4 sm:p-5 rounded-xl border border-zinc-800 space-y-3";
+        div.dataset.exType = mode;
 
         div.innerHTML = `
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-zinc-800/80">
                 <div class="flex flex-wrap items-center gap-2 flex-1">
-                    <select onchange="app.onGymExerciseChange(this)" class="gym-ej-nombre px-3 py-1.5 text-sm font-black border border-zinc-700 rounded-lg bg-[#0b0b0c] text-white">
+                    <div class="flex items-center gap-1.5 flex-1 min-w-[220px]">
+                        <input type="search" class="gym-ej-search px-3 py-1.5 text-xs bg-[#0b0b0c] border border-zinc-700 rounded-lg text-white w-32 sm:w-40" placeholder="Buscar ejercicio…" aria-label="Buscar ejercicio" oninput="app.onGymExerciseSearch(this)">
+                        <select onchange="app.onGymExerciseChange(this)" class="gym-ej-nombre flex-1 px-3 py-1.5 text-sm font-black border border-zinc-700 rounded-lg bg-[#0b0b0c] text-white">
                         ${optionsHTML}
                     </select>
-                    <span class="gym-ex-rank-pill text-[10px] font-black px-2.5 py-1 rounded-md uppercase ${pillOlympicClass}" style="background: ${rank.bg}; color: ${rank.color}; border: 1px solid ${rank.border}">
-                        ${rank.name} ${best1RM > 0 ? `· 1RM ${best1RM}kg` : ''}
-                    </span>
+                    </div>
+                    <span class="gym-ex-rank-pill text-[10px] font-black px-2.5 py-1 rounded-md uppercase"></span>
+                    <div class="flex items-center gap-1" role="group" aria-label="Tipo de ejercicio">
+                        <button type="button" data-extype="peso" onclick="app.setCardExerciseType(this.closest('.gym-ex-card'), 'peso')" class="gym-type-btn px-2.5 py-1 text-[11px] font-black rounded-lg border transition ${mode === 'peso' ? 'bg-amber-500 text-black border-amber-500' : 'bg-zinc-800 text-zinc-300 border-zinc-700 hover:bg-zinc-700'}">Peso</button>
+                        <button type="button" data-extype="tiempo" onclick="app.setCardExerciseType(this.closest('.gym-ex-card'), 'tiempo')" class="gym-type-btn px-2.5 py-1 text-[11px] font-black rounded-lg border transition ${mode === 'tiempo' ? 'bg-amber-500 text-black border-amber-500' : 'bg-zinc-800 text-zinc-300 border-zinc-700 hover:bg-zinc-700'}">Tiempo</button>
+                    </div>
                 </div>
 
                 <div class="flex items-center gap-2">
@@ -1007,19 +1549,17 @@ class AthleticsApp {
                             <option value="240" ${defaultRest == '240' ? 'selected' : ''}>240s</option>
                         </select>
                     </div>
-                    <button type="button" onclick="this.closest('.gym-ex-card').remove(); app.updateLiveGymStats();" class="text-xs text-red-400 hover:text-red-300 px-2.5 py-1.5 bg-[#2a1215] rounded-lg border border-[#4a1c1f] flex items-center gap-1">
+                    <button type="button" onclick="this.closest('.gym-ex-card').remove(); app.updateLiveGymStats(); app.scheduleDraftSave();" class="text-xs text-red-400 hover:text-red-300 px-2.5 py-1.5 bg-[#2a1215] rounded-lg border border-[#4a1c1f] flex items-center gap-1">
                         <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                     </button>
                 </div>
             </div>
 
+            <div class="gym-rank-progress"></div>
+
             <div>
-                <div class="grid grid-cols-12 gap-2 text-[10px] uppercase font-bold text-zinc-500 px-2 mb-1.5">
-                    <div class="col-span-1 text-center">Set</div>
-                    <div class="col-span-3 text-center">Anterior</div>
-                    <div class="col-span-3 text-center">Kilos (kg)</div>
-                    <div class="col-span-2 text-center">Reps</div>
-                    <div class="col-span-3 text-right pr-1">Hecho / Timer</div>
+                <div class="gym-series-header grid grid-cols-12 gap-2 text-[10px] uppercase font-bold text-zinc-500 px-2 mb-1.5">
+                    ${headerHTML}
                 </div>
                 <div class="gym-series-list space-y-2">
                     ${rowsHTML}
@@ -1031,14 +1571,53 @@ class AthleticsApp {
         `;
         container.appendChild(div);
         safeCreateIcons();
+        this.updateCardRank(div);
         this.updateLiveGymStats();
+        this.scheduleDraftSave();
     }
 
-    buildSerieRowHTML(num, kg = '', reps = '', prevLabel = '--', prevKg = '', prevReps = '') {
-        return `
-            <div class="grid grid-cols-12 gap-2 items-center serie-row bg-[#121216] p-1.5 rounded-lg border border-zinc-800/90 transition-colors" data-done="false" data-settype="normal" data-setnum="${num}">
+    buildSerieRowHTML(num, kg = '', reps = '', prevLabel = '--', prevKg = '', prevReps = '', mode = 'peso', tiempoSeg = 0, done = false, setType = 'normal') {
+        const numLabel = setType === 'warmup' ? 'W' : (setType === 'failure' ? 'F' : String(num));
+        const numClass = setType === 'warmup'
+            ? 'serie-num w-6 h-6 rounded text-xs font-black text-sky-400 bg-sky-950/60 border border-sky-700/50 transition'
+            : (setType === 'failure'
+                ? 'serie-num w-6 h-6 rounded text-xs font-black text-red-400 bg-red-950/60 border border-red-700/50 transition'
+                : 'serie-num w-6 h-6 rounded text-xs font-black text-zinc-300 bg-zinc-800/80 hover:bg-zinc-700 transition');
+        const doneClass = done ? ' serie-completed' : '';
+        const checkClass = done
+            ? 'btn-serie-check w-9 h-8 rounded-lg bg-emerald-500 text-black font-black flex items-center justify-center transition shadow-md shadow-emerald-500/20'
+            : 'btn-serie-check w-9 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-400 border border-zinc-700 flex items-center justify-center transition';
+        if (mode === 'tiempo') {
+            const sec = Math.max(0, Math.round(tiempoSeg || 0));
+            return `
+            <div class="grid grid-cols-12 gap-2 items-center serie-row bg-[#121216] p-1.5 rounded-lg border border-zinc-800/90 transition-colors${doneClass}" data-done="${done ? 'true' : 'false'}" data-settype="${setType}" data-setnum="${num}" data-time-sec="${sec}" data-time-start="0" data-time-running="false">
                 <div class="col-span-1 text-center">
-                    <button type="button" onclick="app.cycleSetType(this)" class="serie-num w-6 h-6 rounded text-xs font-black text-zinc-300 bg-zinc-800/80 hover:bg-zinc-700 transition" title="Tocar para cambiar: Efectiva / Calentamiento (W) / Fallo (F)">${num}</button>
+                    <button type="button" onclick="app.cycleSetType(this)" class="${numClass}" title="Tocar para cambiar: Efectiva / Calentamiento (W) / Fallo (F)">${numLabel}</button>
+                </div>
+                <div class="col-span-3 text-center">
+                    <button type="button" onclick="app.applyPreviousTime(this, '${prevReps}')" class="text-[11px] font-semibold text-zinc-400 hover:text-amber-400 bg-zinc-900/90 px-2 py-1 rounded border border-zinc-800 w-full truncate transition" title="Tocar para copiar el tiempo anterior">
+                        ${prevLabel}
+                    </button>
+                </div>
+                <div class="col-span-4 flex items-center justify-center gap-2">
+                    <span class="serie-time-display text-lg font-black text-white tabular-nums">${fmtMMSS(sec)}</span>
+                    <button type="button" onclick="app.toggleSetTimer(this)" class="btn-set-timer w-9 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-400 border border-zinc-700 flex items-center justify-center transition" title="Iniciar / pausar cronómetro">
+                        <i data-lucide="play" class="w-4 h-4"></i>
+                    </button>
+                </div>
+                <div class="col-span-4 flex items-center justify-end gap-1">
+                    <button type="button" onclick="app.toggleSerieComplete(this)" class="${checkClass}" title="Marcar serie hecha e iniciar descanso">
+                        <i data-lucide="check" class="w-4 h-4"></i>
+                    </button>
+                    <button type="button" onclick="app.removeSerieRow(this)" class="text-xs text-zinc-600 hover:text-red-400 px-1">✕</button>
+                </div>
+            </div>
+        `;
+        }
+        return `
+            <div class="grid grid-cols-12 gap-2 items-center serie-row bg-[#121216] p-1.5 rounded-lg border border-zinc-800/90 transition-colors${doneClass}" data-done="${done ? 'true' : 'false'}" data-settype="${setType}" data-setnum="${num}" data-time-sec="0" data-time-start="0" data-time-running="false">
+                <div class="col-span-1 text-center">
+                    <button type="button" onclick="app.cycleSetType(this)" class="${numClass}" title="Tocar para cambiar: Efectiva / Calentamiento (W) / Fallo (F)">${numLabel}</button>
                 </div>
                 <div class="col-span-3 text-center">
                     <button type="button" onclick="app.applyPreviousSet(this, '${prevKg}', '${prevReps}')" class="text-[11px] font-semibold text-zinc-400 hover:text-amber-400 bg-zinc-900/90 px-2 py-1 rounded border border-zinc-800 w-full truncate transition" title="Tocar para copiar marca anterior">
@@ -1053,7 +1632,7 @@ class AthleticsApp {
                 </div>
                 <div class="col-span-3 flex items-center justify-end gap-1">
                     <span class="serie-pr-badge hidden text-[9px] font-black bg-amber-500 text-black px-1.5 py-0.5 rounded">PR</span>
-                    <button type="button" onclick="app.toggleSerieComplete(this)" class="btn-serie-check w-9 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-400 border border-zinc-700 flex items-center justify-center transition" title="Marcar serie hecha e iniciar descanso">
+                    <button type="button" onclick="app.toggleSerieComplete(this)" class="${checkClass}" title="Marcar serie hecha e iniciar descanso">
                         <i data-lucide="check" class="w-4 h-4"></i>
                     </button>
                     <button type="button" onclick="app.removeSerieRow(this)" class="text-xs text-zinc-600 hover:text-red-400 px-1">✕</button>
@@ -1080,32 +1659,32 @@ class AthleticsApp {
             btn.textContent = num;
             btn.className = 'serie-num w-6 h-6 rounded text-xs font-black text-zinc-300 bg-zinc-800/80 hover:bg-zinc-700 transition';
         }
-        this.onSerieInputChange(row.querySelector('.serie-kg'));
+        const kgInput = row.querySelector('.serie-kg');
+        if (kgInput) this.onSerieInputChange(kgInput);
+        else { this.updateLiveGymStats(); this.scheduleDraftSave(); }
     }
 
     onGymExerciseChange(selectEl) {
         const card = selectEl.closest('.gym-ex-card');
         const ejName = selectEl.value;
-        const best1RM = this.getBest1RMForExercise(ejName);
-        const rank = this.calculateExerciseRank(ejName, best1RM, this.data.bodyWeight);
-        const pill = card.querySelector('.gym-ex-rank-pill');
-        if (pill) {
-            pill.className = `gym-ex-rank-pill text-[10px] font-black px-2.5 py-1 rounded-md uppercase ${rank.isOlympic ? 'rank-olympic-pill' : ''}`;
-            pill.style.background = rank.bg;
-            pill.style.color = rank.color;
-            pill.style.borderColor = rank.border;
-            pill.textContent = `${rank.name} ${best1RM > 0 ? `· 1RM ${best1RM}kg` : ''}`;
-        }
+        this.updateCardRank(card);
 
         const prevSeries = this.getPreviousSetsForExercise(ejName);
+        const isTime = this.cardExerciseType(card) === 'tiempo';
         card.querySelectorAll('.serie-row').forEach((row, idx) => {
             const prev = prevSeries[idx];
-            const prevBtn = row.querySelector('button[onclick^="app.applyPreviousSet"]');
+            const prevBtn = row.querySelector('button[onclick^="app.applyPreviousSet"], button[onclick^="app.applyPreviousTime"]');
             if (prevBtn) {
-                prevBtn.textContent = prev ? `${prev.kg}kg × ${prev.reps}` : '--';
-                prevBtn.setAttribute('onclick', `app.applyPreviousSet(this, '${prev ? prev.kg : ''}', '${prev ? prev.reps : ''}')`);
+                if (isTime) {
+                    prevBtn.textContent = prev && isTimeSeries(prev) ? fmtMMSS(prev.tiempoSeg) : '--';
+                    prevBtn.setAttribute('onclick', `app.applyPreviousTime(this, '${prev && prev.tiempoSeg ? prev.tiempoSeg : ''}')`);
+                } else {
+                    prevBtn.textContent = prev ? `${prev.kg}kg × ${prev.reps}` : '--';
+                    prevBtn.setAttribute('onclick', `app.applyPreviousSet(this, '${prev ? prev.kg : ''}', '${prev ? prev.reps : ''}')`);
+                }
             }
         });
+        this.scheduleDraftSave();
     }
 
     applyPreviousSet(btn, kg, reps) {
@@ -1117,7 +1696,9 @@ class AthleticsApp {
     }
 
     onSerieInputChange(inputEl) {
+        if (!inputEl) { this.updateLiveGymStats(); return; }
         const row = inputEl.closest('.serie-row');
+        if (!row) { this.updateLiveGymStats(); return; }
         const card = inputEl.closest('.gym-ex-card');
         const ejName = card.querySelector('.gym-ej-nombre').value;
         const kg = parseFloat(row.querySelector('.serie-kg').value) || 0;
@@ -1135,6 +1716,8 @@ class AthleticsApp {
                 prBadge.classList.add('hidden');
             }
         }
+        // RONDA 2: el rango de la tarjeta se mueve en vivo con el 1RM estimado.
+        if (!isWarmup && kg > 0 && reps > 0) this.updateCardRank(card, Math.max(prevBest, est1RM));
         this.updateLiveGymStats();
     }
 
@@ -1146,11 +1729,19 @@ class AthleticsApp {
         if (!isDone) {
             const kgInput = row.querySelector('.serie-kg');
             const repsInput = row.querySelector('.serie-reps');
-            if (!kgInput.value && kgInput.placeholder && kgInput.placeholder !== 'kg') {
-                kgInput.value = kgInput.placeholder;
+            if (kgInput && repsInput) {
+                if (!kgInput.value && kgInput.placeholder && kgInput.placeholder !== 'kg') {
+                    kgInput.value = kgInput.placeholder;
+                }
+                if (!repsInput.value && repsInput.placeholder && repsInput.placeholder !== 'reps') {
+                    repsInput.value = repsInput.placeholder;
+                }
             }
-            if (!repsInput.value && repsInput.placeholder && repsInput.placeholder !== 'reps') {
-                repsInput.value = repsInput.placeholder;
+            // Si el cronometro de la serie de tiempo sigue corriendo, pararlo
+            // y fijar el tiempo acumulado antes de marcarla hecha.
+            if (row.dataset.timeRunning === 'true') {
+                const timerBtn = row.querySelector('.btn-set-timer');
+                if (timerBtn) this.toggleSetTimer(timerBtn);
             }
 
             row.dataset.done = 'true';
@@ -1158,7 +1749,7 @@ class AthleticsApp {
             btn.className = 'btn-serie-check w-9 h-8 rounded-lg bg-emerald-500 text-black font-black flex items-center justify-center transition shadow-md shadow-emerald-500/20';
 
             sfx.playCheck();
-            this.onSerieInputChange(kgInput);
+            if (kgInput) this.onSerieInputChange(kgInput); else this.updateLiveGymStats();
 
             const ejName = card.querySelector('.gym-ej-nombre').value;
             const restSecs = card.querySelector('.gym-ex-rest')?.value || 90;
@@ -1196,23 +1787,34 @@ class AthleticsApp {
         const ejName = card.querySelector('.gym-ej-nombre').value;
         const prevSeries = this.getPreviousSetsForExercise(ejName);
         const prev = prevSeries[nextNum - 1];
-
-        const lastRow = seriesList.querySelector('.serie-row:last-child');
-        const lastKg = lastRow ? lastRow.querySelector('.serie-kg').value : '';
-        const lastReps = lastRow ? lastRow.querySelector('.serie-reps').value : '';
+        const mode = this.cardExerciseType(card);
 
         const wrapper = document.createElement('div');
-        wrapper.innerHTML = this.buildSerieRowHTML(
-            nextNum,
-            lastKg,
-            lastReps,
-            prev ? `${prev.kg}kg × ${prev.reps}` : '--',
-            prev ? prev.kg : '',
-            prev ? prev.reps : ''
-        );
+        if (mode === 'tiempo') {
+            wrapper.innerHTML = this.buildSerieRowHTML(
+                nextNum, '', '',
+                prev && isTimeSeries(prev) ? fmtMMSS(prev.tiempoSeg) : '--',
+                '', prev && prev.tiempoSeg ? String(prev.tiempoSeg) : '',
+                'tiempo', 0, false, 'normal'
+            );
+        } else {
+            const lastRow = seriesList.querySelector('.serie-row:last-child');
+            const lastKg = lastRow ? lastRow.querySelector('.serie-kg').value : '';
+            const lastReps = lastRow ? lastRow.querySelector('.serie-reps').value : '';
+            wrapper.innerHTML = this.buildSerieRowHTML(
+                nextNum,
+                lastKg,
+                lastReps,
+                prev ? `${prev.kg}kg × ${prev.reps}` : '--',
+                prev ? prev.kg : '',
+                prev ? prev.reps : '',
+                'peso', 0, false, 'normal'
+            );
+        }
         seriesList.appendChild(wrapper.firstElementChild);
         safeCreateIcons();
         this.updateLiveGymStats();
+        this.scheduleDraftSave();
     }
 
     updateLiveGymStats() {
@@ -1220,20 +1822,28 @@ class AthleticsApp {
         let totalSets = rows.length;
         let doneSets = 0;
         let volume = 0;
+        let totalTimeSec = 0;
 
         rows.forEach(row => {
-            const kg = parseFloat(row.querySelector('.serie-kg')?.value) || 0;
-            const reps = parseInt(row.querySelector('.serie-reps')?.value) || 0;
+            const isTimeRow = !row.querySelector('.serie-kg');
             if (row.dataset.done === 'true') {
                 doneSets++;
-                volume += kg * reps;
+                if (isTimeRow) totalTimeSec += this.getRowTimeSec(row);
+                else {
+                    const kg = parseFloat(row.querySelector('.serie-kg')?.value) || 0;
+                    const reps = parseInt(row.querySelector('.serie-reps')?.value) || 0;
+                    volume += kg * reps;
+                }
             }
         });
 
         const setsEl = document.getElementById('gym-live-sets-count');
         const volEl = document.getElementById('gym-live-volume');
+        const timeEl = document.getElementById('gym-live-time');
         if (setsEl) setsEl.textContent = `${doneSets} / ${totalSets}`;
         if (volEl) volEl.textContent = `${Math.round(volume).toLocaleString()} kg`;
+        if (timeEl) timeEl.textContent = fmtMMSS(totalTimeSec);
+        this.scheduleDraftSave();
     }
 
     cargarRutinaPlantilla() {
@@ -1279,7 +1889,7 @@ class AthleticsApp {
         const container = document.getElementById('gym-ejercicios-container');
         container.innerHTML = '';
         chosen.ejercicios.forEach(item => {
-            this.agregarEjercicioGym(item.ejercicio, item.series, item.rest || '90');
+            this.agregarEjercicioGym(item.ejercicio, item.series, item.rest || '90', item.tipo || null);
         });
         this.showToast(`Rutina "${chosen.nombre}" cargada`);
     }
@@ -1292,11 +1902,13 @@ class AthleticsApp {
         document.querySelectorAll('#gym-ejercicios-container .gym-ex-card').forEach(card => {
             const ejNombre = card.querySelector('.gym-ej-nombre').value;
             const rest = card.querySelector('.gym-ex-rest')?.value || '90';
+            const tipo = this.cardExerciseType(card);
             const numRows = card.querySelectorAll('.serie-row').length || 3;
             ejercicios.push({
                 ejercicio: ejNombre,
                 rest,
-                series: Array.from({ length: numRows }, () => ({ kg: '', reps: '' }))
+                tipo,
+                series: Array.from({ length: numRows }, () => tipo === 'tiempo' ? { tiempoSeg: '' } : { kg: '', reps: '' })
             });
         });
 
@@ -1337,6 +1949,12 @@ class AthleticsApp {
         document.getElementById('summary-workout-date').textContent = summaryData.fecha;
         document.getElementById('summary-duration').textContent = summaryData.duracion;
         document.getElementById('summary-volume').textContent = `${summaryData.volumenTotal.toLocaleString()} kg`;
+        const timeRow = document.getElementById('summary-time-row');
+        if (timeRow) {
+            timeRow.classList.toggle('hidden', !(summaryData.tiempoTotal > 0));
+            const timeEl = document.getElementById('summary-time');
+            if (timeEl) timeEl.textContent = fmtMMSS(summaryData.tiempoTotal || 0);
+        }
         document.getElementById('summary-sets').textContent = summaryData.totalSeries;
 
         const highlightsEl = document.getElementById('summary-highlights');
@@ -1371,10 +1989,10 @@ class AthleticsApp {
         highlightsEl.innerHTML = badgesHTML;
 
         const exercisesSummary = summaryData.ejercicios.map(e =>
-            `• ${e.ejercicio}: ${e.series.map(s => `${s.kg}kg×${s.reps}`).join(', ')}`
+            `• ${e.ejercicio}: ${e.series.map(sv => isTimeSeries(sv) ? fmtMMSS(sv.tiempoSeg) : `${sv.kg}kg×${sv.reps}`).join(', ')}`
         ).join('\n');
 
-        this.lastSummaryText = `🏋️‍♂️ ATHLETICS PRO - ${summaryData.nombre} (${summaryData.fecha})\n⏱️ Duración: ${summaryData.duracion} | 📦 Volumen: ${summaryData.volumenTotal.toLocaleString()} kg\n\n${exercisesSummary}`;
+        this.lastSummaryText = `🏋️‍♂️ ATHLETICS PRO - ${summaryData.nombre} (${summaryData.fecha})\n⏱️ Duración: ${summaryData.duracion} | 📦 Volumen: ${summaryData.volumenTotal.toLocaleString()} kg${summaryData.tiempoTotal > 0 ? ` | ⏱ Tiempo: ${fmtMMSS(summaryData.tiempoTotal)}` : ''}\n\n${exercisesSummary}`;
 
         modal.classList.remove('hidden');
         safeCreateIcons();
@@ -1407,20 +2025,28 @@ class AthleticsApp {
         tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-zinc-500">Calculando ranking mundial de fuerza...</td></tr>`;
 
         try {
-            const qs = await getDocs(collection(db, "atletismo_users"));
-            const allExercises = new Set(this.data.ejerciciosCatalogo);
-            const usersDocs = [];
-
-            qs.forEach(docSnap => {
-                const d = docSnap.data();
-                if (!d.userId) return;
-                usersDocs.push(d);
-                d.gym?.forEach(ses => ses.ejercicios?.forEach(e => allExercises.add(e.ejercicio)));
-                d.tests?.forEach(t => { if (t.tipo === 'gimnasio' && t.ejercicio) allExercises.add(t.ejercicio); });
-            });
+            // MEJORA-V2: cache 60 s; saveToCloud() la invalida, asi que tras guardar
+            // siempre se recalcula. Evita descargar toda la coleccion en cada renderAll().
+            let usersDocs, allExercises;
+            if (this._gymTopCache && Date.now() - this._gymTopCache.at < 60000) {
+                usersDocs = this._gymTopCache.docs;
+                allExercises = new Set(this._gymTopCache.exercises);
+            } else {
+                const qs = await getDocs(collection(db, "atletismo_users"));
+                allExercises = new Set(this.data.ejerciciosCatalogo);
+                usersDocs = [];
+                qs.forEach(docSnap => {
+                    const d = docSnap.data();
+                    if (!d.userId) return;
+                    usersDocs.push(d);
+                    d.gym?.forEach(ses => ses.ejercicios?.forEach(e => allExercises.add(e.ejercicio)));
+                    d.tests?.forEach(t => { if (t.tipo === 'gimnasio' && t.ejercicio) allExercises.add(t.ejercicio); });
+                });
+                this._gymTopCache = { at: Date.now(), docs: usersDocs, exercises: Array.from(allExercises) };
+            }
 
             const sortedExList = Array.from(allExercises);
-            selectEl.innerHTML = sortedExList.map(ex => `<option value="${ex}">${ex}</option>`).join('');
+            selectEl.innerHTML = exerciseOptionsHTML(sortedExList, prevSelection, '', this._customGroups);
             if (sortedExList.includes(prevSelection)) selectEl.value = prevSelection;
 
             const chosenEx = selectEl.value;
@@ -1517,7 +2143,7 @@ class AthleticsApp {
                         <td class="py-3 px-4 font-bold">${medal}</td>
                         <td class="py-3 px-4">
                             <div class="font-bold text-white flex items-center gap-2">
-                                <span>${item.name}</span>
+                                <span>${escapeHtml(item.name)}</span>
                                 ${item.isMe ? '<span class="text-[9px] bg-amber-500 text-black font-black px-1.5 py-0.5 rounded uppercase">Tú</span>' : ''}
                             </div>
                             <span class="text-[10px] text-zinc-500">${item.bestDate}</span>
@@ -1720,11 +2346,11 @@ class AthleticsApp {
         }
     }
 
-    showToast(message) {
+    showToast(message, type = '') {
         const container = document.getElementById('toast-container');
         if (!container) return;
         const toast = document.createElement('div');
-        toast.className = 'toast';
+        toast.className = 'toast' + (type === 'success' ? ' toast-success' : type === 'error' ? ' toast-error' : type === 'info' ? ' toast-info' : '');
         toast.innerHTML = `<div class="flex items-center gap-2"><i data-lucide="check-circle" class="w-4 h-4 text-emerald-400"></i><span>${message}</span></div>`;
         container.appendChild(toast);
         safeCreateIcons();
@@ -1748,6 +2374,13 @@ class AthleticsApp {
         document.querySelectorAll('.tab-btn').forEach(btn => {
             if(btn.dataset.target === tabId) btn.className = "tab-btn active px-5 py-2.5 rounded-lg text-sm transition whitespace-nowrap flex items-center gap-2";
             else btn.className = "tab-btn px-5 py-2.5 rounded-lg text-sm transition whitespace-nowrap flex items-center gap-2";
+        });
+
+        // MEJORA-V2: la navegacion inferior movil refleja la pestaña activa.
+        document.querySelectorAll('.bottom-nav-btn').forEach(btn => {
+            const active = btn.dataset.target === tabId;
+            btn.classList.toggle('text-amber-400', active);
+            btn.classList.toggle('text-zinc-400', !active);
         });
         
         setTimeout(() => this.renderCharts(), 50);
@@ -1779,6 +2412,12 @@ class AthleticsApp {
         if (nombre && nombre.trim() !== '') {
             const limpio = nombre.trim();
             if (!this.data.ejerciciosCatalogo.includes(limpio)) {
+                const grupo = prompt(`¿En qué grupo lo ponemos?\n${GROUP_ORDER.map((g, i) => `${i + 1}. ${g}`).join('\n')}\n(Escribe el número o déjalo vacío para "Full Body / Otros")`);
+                const gi = parseInt(grupo || '', 10);
+                if (!isNaN(gi) && GROUP_ORDER[gi - 1]) {
+                    this._customGroups[limpio] = GROUP_ORDER[gi - 1];
+                    try { localStorage.setItem(EXERCISE_GROUPS_KEY, JSON.stringify(this._customGroups)); } catch (e) {}
+                }
                 this.data.ejerciciosCatalogo.push(limpio);
                 await this.saveToCloud();
                 this.renderAll();
@@ -1790,7 +2429,8 @@ class AthleticsApp {
     }
 
     renderCatalogoDropdowns() {
-        const optionsHTML = this.data.ejerciciosCatalogo.map(ej => `<option value="${ej}">${ej}</option>`).join('');
+        // RONDA 2: opciones agrupadas por parte del cuerpo.
+        const optionsHTML = exerciseOptionsHTML(this.data.ejerciciosCatalogo, '', '', this._customGroups);
         
         const calcSelect = document.getElementById('calc-ejercicio-select');
         if(calcSelect) calcSelect.innerHTML = optionsHTML;
@@ -1800,7 +2440,8 @@ class AthleticsApp {
 
         document.querySelectorAll('.gym-ej-nombre').forEach(sel => {
             const current = sel.value;
-            sel.innerHTML = optionsHTML;
+            const search = sel.closest('.gym-ex-card')?.querySelector('.gym-ej-search')?.value || '';
+            sel.innerHTML = exerciseOptionsHTML(this.data.ejerciciosCatalogo, current, search, this._customGroups);
             if(this.data.ejerciciosCatalogo.includes(current)) sel.value = current;
         });
 
@@ -1838,6 +2479,271 @@ class AthleticsApp {
         }
     }
 
+
+    // ==========================================
+    // MEJORA-V2: filtros, edicion, copia de seguridad y resumen semanal.
+    // Todo esto es solo memoria/render: no añade campos a Firestore.
+    // ==========================================
+    isChartVisible(el) { return !!(el && el.offsetParent !== null); }
+
+    computePBs() {
+        const pbs = {};
+        this.data.competiciones.forEach(c => { if(!pbs[c.disciplina] || parseFloat(c.resultado) > parseFloat(pbs[c.disciplina])) pbs[c.disciplina] = c.resultado; });
+        this.data.tests.forEach(t => { if(t.tipo === 'lanzamientos') { if(!pbs[t.subtipo] || t.resultado > parseFloat(pbs[t.subtipo])) pbs[t.subtipo] = t.resultado; } });
+        return pbs;
+    }
+
+    filterItems(arr, query, fields) {
+        const q = (query || '').trim().toLowerCase();
+        if (!q) return arr || [];
+        return (arr || []).filter(item => fields.some(f => {
+            const v = item[f];
+            if (Array.isArray(v)) return v.some(x => String(x?.ejercicio ?? x ?? '').toLowerCase().includes(q));
+            return String(v ?? '').toLowerCase().includes(q);
+        }));
+    }
+
+    emptyStateHTML(text, ctaLabel, ctaOnclick) {
+        return `<div class="text-center py-8 px-4">
+            <p class="text-sm text-zinc-400">${escapeHtml(text)}</p>
+            ${ctaLabel && ctaOnclick ? `<button type="button" onclick="${ctaOnclick}" class="mt-3 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-black text-xs font-black rounded-lg transition">${escapeHtml(ctaLabel)}</button>` : ''}
+        </div>`;
+    }
+
+    setFilter(type, value) {
+        // MEJORA-V2: filtra solo la lista afectada (no renderAll, para no
+        // recrear graficos ni perder el foco del buscador al teclear).
+        this.filters[type] = value;
+        if (type === 'especifico') this.renderEspecificoList();
+        else if (type === 'gym') this.renderGymList();
+        else if (type === 'tests') this.renderTestsList();
+        else if (type === 'competiciones') this.renderCompeticionesList();
+        else if (type === 'dashboard') this.renderPBSummary(this.computePBs());
+    }
+
+    renderWeeklySummary() {
+        const el = document.getElementById('dash-weekly-summary');
+        if (!el) return;
+        const DAY = 86400000;
+        const today = new Date(); today.setHours(0, 0, 0, 0);
+        const weekStart = new Date(today.getTime() - 6 * DAY);
+        const prevStart = new Date(today.getTime() - 13 * DAY);
+        const tomorrow = new Date(today.getTime() + DAY);
+        const inRange = (fecha, s, e) => {
+            if (!fecha) return false;
+            const d = new Date(fecha + 'T00:00:00');
+            return !isNaN(d) && d >= s && d < e;
+        };
+        const countIn = (arr, s, e) => (arr || []).filter(i => inRange(i.fecha, s, e)).length;
+        const gymVol = (arr, s, e) => (arr || []).filter(i => inRange(i.fecha, s, e)).reduce((acc, ses) =>
+            acc + (ses.volumenTotal || (ses.ejercicios || []).reduce((x, ej) =>
+                x + (ej.series || []).reduce((y, ser) => y + (ser.kg || 0) * (ser.reps || 0), 0), 0)), 0);
+        const activeDays = (s, e) => {
+            const days = new Set();
+            [this.data.gym, this.data.especifico, this.data.tests, this.data.competiciones].forEach(arr =>
+                (arr || []).forEach(i => { if (inRange(i.fecha, s, e)) days.add(i.fecha); }));
+            return days.size;
+        };
+        const g = countIn(this.data.gym, weekStart, tomorrow);
+        const esp = countIn(this.data.especifico, weekStart, tomorrow);
+        const tst = countIn(this.data.tests, weekStart, tomorrow);
+        const cmp = countIn(this.data.competiciones, weekStart, tomorrow);
+        const total = g + esp + tst + cmp;
+        const prev = countIn(this.data.gym, prevStart, weekStart) + countIn(this.data.especifico, prevStart, weekStart)
+            + countIn(this.data.tests, prevStart, weekStart) + countIn(this.data.competiciones, prevStart, weekStart);
+        const diff = total - prev;
+        const diffTxt = diff > 0 ? `▲ ${diff} más que la semana anterior` : diff < 0 ? `▼ ${Math.abs(diff)} menos que la semana anterior` : 'Igual que la semana anterior';
+        const vol = gymVol(this.data.gym, weekStart, tomorrow);
+        el.innerHTML = `
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                <div class="bg-[#0e0e12] p-3 rounded-xl border border-zinc-800"><span class="block text-[10px] uppercase font-bold text-zinc-500">Sesiones</span><span class="text-2xl font-black text-white">${total}</span><span class="block text-[10px] text-zinc-500">${diffTxt}</span></div>
+                <div class="bg-[#0e0e12] p-3 rounded-xl border border-zinc-800"><span class="block text-[10px] uppercase font-bold text-zinc-500">Gym / Específico</span><span class="text-2xl font-black text-emerald-400">${g} / ${esp}</span><span class="block text-[10px] text-zinc-500">Tests ${tst} · Comp. ${cmp}</span></div>
+                <div class="bg-[#0e0e12] p-3 rounded-xl border border-zinc-800"><span class="block text-[10px] uppercase font-bold text-zinc-500">Volumen gym</span><span class="text-2xl font-black text-amber-400">${Math.round(vol).toLocaleString()} kg</span><span class="block text-[10px] text-zinc-500">últimos 7 días</span></div>
+                <div class="bg-[#0e0e12] p-3 rounded-xl border border-zinc-800"><span class="block text-[10px] uppercase font-bold text-zinc-500">Días activos</span><span class="text-2xl font-black text-white">${activeDays(weekStart, tomorrow)} / 7</span><span class="block text-[10px] text-zinc-500">esta semana</span></div>
+            </div>`;
+    }
+
+    // ---- Edicion de registros (reutiliza los formularios existentes) ----
+    markEditing(formId) {
+        const form = document.getElementById(formId);
+        if (!form) return;
+        const btn = form.querySelector('button[type="submit"]');
+        if (btn) {
+            if (!btn.dataset.origText) btn.dataset.origText = btn.textContent;
+            btn.textContent = '💾 Guardar cambios';
+        }
+        if (!document.getElementById('btn-cancel-edit') && btn) {
+            const cancel = document.createElement('button');
+            cancel.type = 'button';
+            cancel.id = 'btn-cancel-edit';
+            cancel.className = 'px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-sm font-bold rounded-lg border border-zinc-700 transition';
+            cancel.textContent = 'Cancelar edición';
+            cancel.onclick = () => this.cancelEdit();
+            btn.after(cancel);
+        }
+    }
+
+    clearEditUI() {
+        document.querySelectorAll('form button[type="submit"]').forEach(b => {
+            if (b.dataset.origText) { b.textContent = b.dataset.origText; delete b.dataset.origText; }
+        });
+        document.getElementById('btn-cancel-edit')?.remove();
+        this.editing = { type: null, id: null };
+    }
+
+    cancelEdit() {
+        const wasGym = this.editing.type === 'gym';
+        this.clearEditUI();
+        const today = new Date().toISOString().split('T')[0];
+        ['form-especifico', 'form-test-gym', 'form-test-lanz', 'form-competicion'].forEach(fid => document.getElementById(fid)?.reset());
+        ['esp-fecha', 'gym-fecha', 'test-gym-fecha', 'test-lanz-fecha', 'comp-fecha'].forEach(id => { const el = document.getElementById(id); if (el) el.value = today; });
+        document.querySelectorAll('.test-lanz-val').forEach(i => i.value = '');
+        if (wasGym) {
+            this.stopSessionClock(); this.stopRestTimer(); this.isWorkoutActive = false;
+            this.resetGymFormToDefault();
+            document.getElementById('gym-active-workspace')?.classList.add('hidden');
+            document.getElementById('gym-preworkout-launcher')?.classList.remove('hidden');
+        }
+        this.updateCompeticionForm();
+        this.showToast('Edición cancelada', 'info');
+    }
+
+    editItem(type, id) {
+        const item = (this.data[type] || []).find(x => x.id === id);
+        if (!item) return;
+        this.editing = { type, id };
+        const tabFor = { especifico: 'especifico', gym: 'gimnasio', tests: 'tests', competiciones: 'competiciones' };
+        this.switchTab(tabFor[type]);
+        if (type === 'especifico') {
+            document.getElementById('esp-fecha').value = item.fecha || '';
+            document.getElementById('esp-disciplina').value = item.disciplina || '';
+            document.getElementById('esp-rpe').value = item.rpe || '';
+            document.getElementById('esp-contenido').value = item.contenido || '';
+            document.getElementById('esp-notas').value = item.notas || '';
+            this.markEditing('form-especifico');
+            document.getElementById('form-especifico')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (type === 'tests') {
+            if (item.tipo === 'gimnasio') {
+                this.setTestType('gimnasio');
+                document.getElementById('test-gym-fecha').value = item.fecha || '';
+                const sel = document.getElementById('test-gym-ejercicio');
+                if (sel && item.ejercicio && !this.data.ejerciciosCatalogo.includes(item.ejercicio)) this.data.ejerciciosCatalogo.push(item.ejercicio);
+                if (sel) sel.value = item.ejercicio || '';
+                document.getElementById('test-gym-peso').value = item.peso ?? '';
+                document.getElementById('test-gym-reps').value = item.reps ?? '';
+                this.markEditing('form-test-gym');
+            } else {
+                this.setTestType('lanzamientos');
+                document.getElementById('test-lanz-fecha').value = item.fecha || '';
+                document.getElementById('test-lanz-tipo').value = item.subtipo || '';
+                document.querySelectorAll('.test-lanz-val').forEach((inp, i) => { inp.value = (item.intentos && item.intentos[i] != null) ? item.intentos[i] : ''; });
+                this.markEditing('form-test-lanz');
+            }
+            document.getElementById('form-test-gym')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (type === 'competiciones') {
+            document.getElementById('comp-fecha').value = item.fecha || '';
+            document.getElementById('comp-nombre').value = item.nombre || '';
+            const disc = document.getElementById('comp-disciplina');
+            if (disc) disc.value = item.disciplina || '100m';
+            this.updateCompeticionForm();
+            document.getElementById('comp-resultado').value = item.resultado || '';
+            document.getElementById('comp-notas').value = item.notas || '';
+            if (item.viento != null) document.getElementById('comp-viento').value = item.viento;
+            document.querySelectorAll('.comp-int').forEach((inp, i) => { inp.value = (item.intentos && item.intentos[i]) || ''; });
+            if (item.progresion != null) document.getElementById('comp-progresion').value = item.progresion;
+            if (item.combinadas) document.querySelectorAll('.input-combinada').forEach(inp => { inp.value = item.combinadas[inp.dataset.prueba] || ''; });
+            this.markEditing('form-competicion');
+            document.getElementById('form-competicion')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (type === 'gym') {
+            this.isWorkoutActive = true;
+            document.getElementById('gym-preworkout-launcher')?.classList.add('hidden');
+            document.getElementById('gym-active-workspace')?.classList.remove('hidden');
+            document.getElementById('gym-fecha').value = item.fecha || '';
+            document.getElementById('gym-nombre').value = item.nombre || '';
+            const container = document.getElementById('gym-ejercicios-container');
+            if (container) container.innerHTML = '';
+            (item.ejercicios || []).forEach(ej => {
+                const tipo = ej.tipo || ((ej.series || []).some(sv => isTimeSeries(sv)) ? 'tiempo' : 'peso');
+                this.agregarEjercicioGym(ej.ejercicio, (ej.series || []).map(sv => ({ kg: sv.kg, reps: sv.reps, tiempoSeg: sv.tiempoSeg, type: sv.type, done: sv.done })), null, tipo);
+                const card = container ? container.lastElementChild : null;
+                card?.querySelectorAll('.serie-row').forEach((row, i) => {
+                    const s = ej.series[i]; if (!s) return;
+                    // RONDA 2: el tipo W/F ya viene puesto por buildSerieRowHTML;
+                    // aqui solo se restaura el estado "hecha".
+                    if (s.done) {
+                        row.dataset.done = 'true';
+                        row.classList.add('serie-completed');
+                        const btn = row.querySelector('.btn-serie-check');
+                        if (btn) btn.className = 'btn-serie-check w-9 h-8 rounded-lg bg-emerald-500 text-black font-black flex items-center justify-center transition shadow-md shadow-emerald-500/20';
+                    }
+                });
+            });
+            if (!(item.ejercicios || []).length) this.resetGymFormToDefault();
+            this.updateLiveGymStats();
+            this.markEditing('form-gym');
+            document.getElementById('form-gym')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        this.showToast('Editando registro — guarda para aplicar los cambios', 'info');
+    }
+
+    // ---- Copia de seguridad JSON (mismo esquema que el documento de Firestore) ----
+    exportBackup() {
+        if (!this.currentUser) { this.showToast('Inicia sesión para exportar tu copia de seguridad', 'error'); return; }
+        const payload = { userId: this.currentUser.uid, userEmail: this.currentUser.email, ...this.data };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `athletics-pro-backup-${new Date().toISOString().split('T')[0]}.json`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        this.showToast('Copia de seguridad descargada', 'success');
+    }
+
+    validateBackupData(obj) {
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) throw new Error('El archivo no es un JSON de Athletics Pro válido.');
+        const arr = (v, name) => { if (v === undefined) return []; if (!Array.isArray(v)) throw new Error(`El campo "${name}" debe ser una lista.`); return v; };
+        const objField = (v, name) => { if (v === undefined) return {}; if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error(`El campo "${name}" debe ser un objeto.`); return v; };
+        const data = {
+            userName: typeof obj.userName === 'string' ? obj.userName : '',
+            bodyWeight: (typeof obj.bodyWeight === 'number' && obj.bodyWeight >= 35 && obj.bodyWeight <= 250) ? obj.bodyWeight : 75,
+            especifico: arr(obj.especifico, 'especifico'),
+            gym: arr(obj.gym, 'gym'),
+            tests: arr(obj.tests, 'tests'),
+            competiciones: arr(obj.competiciones, 'competiciones'),
+            rmBase: objField(obj.rmBase, 'rmBase'),
+            ejerciciosCatalogo: mergeCatalogue(obj.ejerciciosCatalogo),
+            customRoutines: arr(obj.customRoutines, 'customRoutines'),
+            arcadeRecords: objField(obj.arcadeRecords, 'arcadeRecords')
+        };
+        // Cada registro necesita un id estable; si falta, se genera uno (no se
+        // inventan datos: solo se completa el identificador tecnico).
+        ['especifico', 'gym', 'tests', 'competiciones'].forEach(k => {
+            data[k] = data[k].filter(x => x && typeof x === 'object').map((x, i) => x.id ? x : { ...x, id: `backup-${Date.now()}-${i}` });
+        });
+        return data;
+    }
+
+    async importBackupFile(input) {
+        const file = input?.files?.[0];
+        if (!file || !this.currentUser) { if (input) input.value = ''; return; }
+        let parsed;
+        try { parsed = JSON.parse(await file.text()); }
+        catch (e) { this.showToast('No se pudo leer el archivo: no es un JSON válido', 'error'); input.value = ''; return; }
+        let data;
+        try { data = this.validateBackupData(parsed); }
+        catch (e) { this.showToast(e.message, 'error'); input.value = ''; return; }
+        const counts = `específico: ${data.especifico.length}, gimnasio: ${data.gym.length}, tests: ${data.tests.length}, competiciones: ${data.competiciones.length}`;
+        const ok = confirm(`Restaurar copia de seguridad (${counts})?\n\nATENCIÓN: esto SOBRESCRIBIRÁ tus datos actuales en la nube con los del archivo. Esta acción no se puede deshacer. ¿Continuar?`);
+        if (!ok) { input.value = ''; return; }
+        this.data = data;
+        await this.saveToCloud();
+        const bwInput = document.getElementById('gym-bodyweight-input');
+        if (bwInput) bwInput.value = this.data.bodyWeight || 75;
+        input.value = '';
+        this.renderAll();
+        this.showToast('Copia de seguridad restaurada', 'success');
+    }
+
     async loadUserData() {
         try {
             const q = query(collection(db, "atletismo_users"), where("userId", "==", this.currentUser.uid));
@@ -1852,7 +2758,7 @@ class AthleticsApp {
                     tests: d.tests||[], 
                     competiciones: d.competiciones||[], 
                     rmBase: d.rmBase||{},
-                    ejerciciosCatalogo: d.ejerciciosCatalogo || ['Sentadilla Profunda', 'Press Banca', 'Peso Muerto', 'Power Clean', 'Hip Thrust', 'Sentadilla Búlgara', 'Press Militar'],
+                    ejerciciosCatalogo: mergeCatalogue(d.ejerciciosCatalogo),
                     customRoutines: d.customRoutines || [],
                     arcadeRecords: d.arcadeRecords || {}
                 };
@@ -1871,6 +2777,7 @@ class AthleticsApp {
 
     async saveToCloud() {
         if(!this.currentUser) return;
+        this._gymTopCache = null; // MEJORA-V2: tras guardar, el Top Global se recalcula
 
         const sortDesc = (a, b) => new Date(b.fecha) - new Date(a.fecha);
         if(this.data.especifico) this.data.especifico.sort(sortDesc);
@@ -1888,17 +2795,23 @@ class AthleticsApp {
     }
 
     async saveEspecifico() {
-        this.data.especifico.unshift({
-            id: Date.now().toString(),
+        const wasEditing = this.editing.type === 'especifico';
+        const nuevo = {
+            id: wasEditing ? this.editing.id : Date.now().toString(),
             fecha: document.getElementById('esp-fecha').value,
             disciplina: document.getElementById('esp-disciplina').value,
             rpe: document.getElementById('esp-rpe').value,
             contenido: document.getElementById('esp-contenido').value,
             notas: document.getElementById('esp-notas').value
-        });
+        };
+        if (wasEditing) {
+            const i = this.data.especifico.findIndex(x => x.id === this.editing.id);
+            if (i >= 0) this.data.especifico[i] = nuevo; else this.data.especifico.unshift(nuevo);
+        } else this.data.especifico.unshift(nuevo);
         await this.saveToCloud();
         document.getElementById('form-especifico')?.reset();
-        this.showToast("Sesión específica guardada");
+        if (wasEditing) this.clearEditUI();
+        this.showToast(wasEditing ? "Sesión específica actualizada" : "Sesión específica guardada", 'success');
         this.renderAll();
     }
 
@@ -1906,6 +2819,7 @@ class AthleticsApp {
         const cards = document.querySelectorAll('#gym-ejercicios-container .gym-ex-card');
         const ejercicios = [];
         let totalVolumen = 0;
+        let totalTimeSec = 0;
         let totalSeriesCount = 0;
         let rankUpMessages = [];
         let prMessages = [];
@@ -1918,16 +2832,29 @@ class AthleticsApp {
             const series = [];
             let sessionBestEst = 0;
 
+            const cardType = this.cardExerciseType(card);
             card.querySelectorAll('.serie-row').forEach(row => {
+                const setType = row.dataset.settype || 'normal';
+                const done = row.dataset.done === 'true';
+                if (cardType === 'tiempo') {
+                    // RONDA 2: series de tiempo guardan solo segundos; no
+                    // entran en volumen, 1RM ni rangos.
+                    const sec = Math.round(this.getRowTimeSec(row));
+                    if (sec > 0) {
+                        series.push({ tiempoSeg: sec, type: setType, done });
+                        totalTimeSec += sec;
+                        totalSeriesCount++;
+                    }
+                    return;
+                }
                 const kg = parseFloat(row.querySelector('.serie-kg').value) || 0;
                 const reps = parseInt(row.querySelector('.serie-reps').value) || 0;
-                const setType = row.dataset.settype || 'normal';
                 if (kg > 0 || reps > 0) {
                     series.push({
                         kg,
                         reps,
                         type: setType,
-                        done: row.dataset.done === 'true'
+                        done
                     });
                     totalVolumen += kg * reps;
                     totalSeriesCount++;
@@ -1939,12 +2866,12 @@ class AthleticsApp {
             });
 
             if (series.length > 0) {
-                ejercicios.push({ ejercicio: ejNombre, series });
+                ejercicios.push({ ejercicio: ejNombre, tipo: cardType, series });
                 const roundedEst = Math.round(sessionBestEst);
                 if (roundedEst > prevBest && prevBest > 0) {
                     prMessages.push(`${ejNombre} (${roundedEst} kg 1RM est.)`);
                 }
-                if (roundedEst > (this.data.rmBase[ejNombre] || 0)) {
+                if (roundedEst > 0 && roundedEst > (this.data.rmBase[ejNombre] || 0)) {
                     this.data.rmBase[ejNombre] = roundedEst;
                 }
                 const newRank = this.calculateExerciseRank(ejNombre, Math.max(prevBest, roundedEst), this.data.bodyWeight);
@@ -1954,7 +2881,7 @@ class AthleticsApp {
             }
         });
 
-        if (ejercicios.length === 0) return alert("Añade al menos un ejercicio con kilos y repeticiones.");
+        if (ejercicios.length === 0) return alert("Añade al menos un ejercicio con al menos una serie con datos (kilos/reps o tiempo).");
 
         const fechaVal = document.getElementById('gym-fecha').value;
         const nombreVal = document.getElementById('gym-nombre').value;
@@ -1964,16 +2891,23 @@ class AthleticsApp {
         this.stopSessionClock();
         this.isWorkoutActive = false;
 
-        this.data.gym.unshift({
-            id: Date.now().toString(),
+        const wasEditingGym = this.editing.type === 'gym';
+        const nuevoGym = {
+            id: wasEditingGym ? this.editing.id : Date.now().toString(),
             fecha: fechaVal,
             nombre: nombreVal,
             duracion: duration,
             volumenTotal: Math.round(totalVolumen),
+            tiempoTotal: Math.round(totalTimeSec),
             ejercicios
-        });
+        };
+        if (wasEditingGym) {
+            const gi = this.data.gym.findIndex(x => x.id === this.editing.id);
+            if (gi >= 0) this.data.gym[gi] = nuevoGym; else this.data.gym.unshift(nuevoGym);
+        } else this.data.gym.unshift(nuevoGym);
 
         await this.saveToCloud();
+        this.clearGymDraft();
         sfx.playCheer();
 
         const today = new Date().toISOString().split('T')[0];
@@ -1985,12 +2919,14 @@ class AthleticsApp {
         document.getElementById('gym-preworkout-launcher')?.classList.remove('hidden');
 
         this.renderAll();
+        if (wasEditingGym) this.clearEditUI();
 
         this.openWorkoutSummaryModal({
             nombre: nombreVal,
             fecha: fechaVal,
             duracion: duration,
             volumenTotal: Math.round(totalVolumen),
+            tiempoTotal: Math.round(totalTimeSec),
             totalSeries: totalSeriesCount,
             ejercicios,
             rankUps: rankUpMessages,
@@ -2002,16 +2938,24 @@ class AthleticsApp {
         const ejercicio = document.getElementById('test-gym-ejercicio').value;
         const peso = parseFloat(document.getElementById('test-gym-peso').value);
         const reps = parseInt(document.getElementById('test-gym-reps').value);
+        // MEJORA-V2: sin peso/reps validos se guardaba un 1RM NaN en rmBase.
+        if (isNaN(peso) || isNaN(reps) || peso <= 0 || reps <= 0) return alert("Introduce un peso y unas repeticiones válidos.");
         const rmEstimado = Math.round(peso * (1 + 0.0333 * reps));
 
         this.data.rmBase[ejercicio] = rmEstimado;
-        this.data.tests.unshift({
-            id: Date.now().toString(), tipo: 'gimnasio', fecha: document.getElementById('test-gym-fecha').value,
+        const wasEditing = this.editing.type === 'tests';
+        const nuevo = {
+            id: wasEditing ? this.editing.id : Date.now().toString(), tipo: 'gimnasio', fecha: document.getElementById('test-gym-fecha').value,
             ejercicio, peso, reps, resultado: rmEstimado
-        });
+        };
+        if (wasEditing) {
+            const i = this.data.tests.findIndex(x => x.id === this.editing.id);
+            if (i >= 0) this.data.tests[i] = nuevo; else this.data.tests.unshift(nuevo);
+        } else this.data.tests.unshift(nuevo);
         await this.saveToCloud();
         document.getElementById('form-test-gym')?.reset();
-        this.showToast(`Test guardado: 1RM de ${ejercicio} = ${rmEstimado} kg`);
+        if (wasEditing) this.clearEditUI();
+        this.showToast(`Test ${wasEditing ? 'actualizado' : 'guardado'}: 1RM de ${ejercicio} = ${rmEstimado} kg`, 'success');
         this.renderAll();
     }
 
@@ -2026,14 +2970,20 @@ class AthleticsApp {
         const max = Math.max(...intentos);
         const prom = (intentos.reduce((a,b)=>a+b,0)/intentos.length).toFixed(2);
 
-        this.data.tests.unshift({
-            id: Date.now().toString(), tipo: 'lanzamientos', fecha: document.getElementById('test-lanz-fecha').value,
+        const wasEditing = this.editing.type === 'tests';
+        const nuevo = {
+            id: wasEditing ? this.editing.id : Date.now().toString(), tipo: 'lanzamientos', fecha: document.getElementById('test-lanz-fecha').value,
             subtipo: tipo, intentos, resultado: max, promedio: parseFloat(prom)
-        });
+        };
+        if (wasEditing) {
+            const i = this.data.tests.findIndex(x => x.id === this.editing.id);
+            if (i >= 0) this.data.tests[i] = nuevo; else this.data.tests.unshift(nuevo);
+        } else this.data.tests.unshift(nuevo);
         await this.saveToCloud();
         document.getElementById('form-test-lanz')?.reset();
         document.querySelectorAll('.test-lanz-val').forEach(i => i.value = '');
-        this.showToast(`Test guardado. Marca: ${max}m`);
+        if (wasEditing) this.clearEditUI();
+        this.showToast(`Test ${wasEditing ? 'actualizado' : 'guardado'}. Marca: ${max}m`, 'success');
         this.renderAll();
     }
 
@@ -2060,26 +3010,33 @@ class AthleticsApp {
             datosExtra.combinadas = parciales;
         }
 
-        this.data.competiciones.unshift({
-            id: Date.now().toString(),
+        const wasEditing = this.editing.type === 'competiciones';
+        const nuevo = {
+            id: wasEditing ? this.editing.id : Date.now().toString(),
             fecha: document.getElementById('comp-fecha').value,
             nombre: document.getElementById('comp-nombre').value,
             disciplina: disc,
             resultado: document.getElementById('comp-resultado').value.trim(),
             notas: document.getElementById('comp-notas').value,
             ...datosExtra
-        });
+        };
+        if (wasEditing) {
+            const i = this.data.competiciones.findIndex(x => x.id === this.editing.id);
+            if (i >= 0) this.data.competiciones[i] = nuevo; else this.data.competiciones.unshift(nuevo);
+        } else this.data.competiciones.unshift(nuevo);
 
         await this.saveToCloud();
         document.getElementById('form-competicion')?.reset();
         document.querySelectorAll('.comp-int, .input-combinada, #comp-viento, #comp-progresion').forEach(i => i.value = '');
         this.updateCompeticionForm();
-        this.showToast("Competición registrada");
+        if (wasEditing) this.clearEditUI();
+        this.showToast(wasEditing ? "Competición actualizada" : "Competición registrada", 'success');
         this.renderAll();
     }
 
     async deleteItem(type, id) {
         if(confirm("¿Eliminar registro permanentemente?")) {
+            if (this.editing.type === type && this.editing.id === id) this.clearEditUI();
             this.data[type] = this.data[type].filter(x => x.id !== id);
             await this.saveToCloud();
             this.showToast("Registro eliminado");
@@ -2097,12 +3054,11 @@ class AthleticsApp {
         if (statLanz) statLanz.textContent = this.data.tests.length;
         if (statComp) statComp.textContent = this.data.competiciones.length;
 
-        const pbs = {};
-        this.data.competiciones.forEach(c => { if(!pbs[c.disciplina] || parseFloat(c.resultado) > parseFloat(pbs[c.disciplina])) pbs[c.disciplina] = c.resultado; });
-        this.data.tests.forEach(t => { if(t.tipo === 'lanzamientos') { if(!pbs[t.subtipo] || t.resultado > parseFloat(pbs[t.subtipo])) pbs[t.subtipo] = t.resultado; } });
+        const pbs = this.computePBs();
         if (statPb) statPb.textContent = Object.keys(pbs).length;
 
         this.renderConsistencyHeatmap();
+        this.renderWeeklySummary();
         this.renderCatalogoDropdowns();
         this.renderCustomRoutinesDropdown();
         this.renderOlympicRanks();
@@ -2121,18 +3077,23 @@ class AthleticsApp {
     renderEspecificoList() {
         const c = document.getElementById('lista-especifico');
         if (!c) return;
-        if(!this.data.especifico.length) return c.innerHTML = `<p class="text-sm text-zinc-500">Vacío.</p>`;
-        c.innerHTML = this.data.especifico.map(item => `
+        const items = this.filterItems(this.data.especifico, this.filters.especifico, ['disciplina', 'contenido', 'notas', 'fecha']);
+        if(!this.data.especifico.length) return c.innerHTML = this.emptyStateHTML('Aún no hay sesiones específicas. Registra la primera con el formulario de arriba.', 'Ir al formulario', "document.getElementById('form-especifico').scrollIntoView({behavior:'smooth'})");
+        if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', null, null);
+        c.innerHTML = items.map(item => `
             <div class="bg-[#1f1f23] p-4 rounded-lg border border-zinc-800/60 flex justify-between items-start">
                 <div>
                     <div class="flex gap-2 items-center mb-1.5">
-                        <span class="text-xs font-bold text-amber-500 uppercase">${item.disciplina}</span>
+                        <span class="text-xs font-bold text-amber-500 uppercase">${escapeHtml(item.disciplina)}</span>
                         <span class="text-xs text-zinc-500 border-l border-zinc-700 pl-2">${item.fecha}</span>
                     </div>
-                    <p class="text-sm text-zinc-300 whitespace-pre-line">${item.contenido}</p>
-                    ${item.notas ? `<p class="text-xs text-zinc-500 italic mt-2 flex items-center gap-1"><i data-lucide="message-square" class="w-3 h-3"></i> ${item.notas}</p>` : ''}
+                    <p class="text-sm text-zinc-300 whitespace-pre-line">${escapeHtml(item.contenido)}</p>
+                    ${item.notas ? `<p class="text-xs text-zinc-500 italic mt-2 flex items-center gap-1"><i data-lucide="message-square" class="w-3 h-3"></i> ${escapeHtml(item.notas)}</p>` : ''}
                 </div>
-                <button onclick="app.deleteItem('especifico', '${item.id}')" class="text-xs text-red-500 hover:text-red-400 p-2"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                <div class="flex items-start gap-1 shrink-0">
+                    <button onclick="app.editItem('especifico', '${item.id}')" class="text-xs text-amber-500 hover:text-amber-400 p-2" title="Editar sesión" aria-label="Editar sesión"><i data-lucide="edit-3" class="w-4 h-4"></i></button>
+                    <button onclick="app.deleteItem('especifico', '${item.id}')" class="text-xs text-red-500 hover:text-red-400 p-2" title="Eliminar sesión" aria-label="Eliminar sesión"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                </div>
             </div>
         `).join('');
     }
@@ -2140,33 +3101,41 @@ class AthleticsApp {
     renderGymList() {
         const c = document.getElementById('lista-gym');
         if (!c) return;
-        if(!this.data.gym.length) return c.innerHTML = `<p class="text-sm text-zinc-500">Vacío.</p>`;
-        c.innerHTML = this.data.gym.map(item => {
-            const vol = item.volumenTotal || item.ejercicios.reduce((acc, ej) => acc + ej.series.reduce((sAcc, s) => sAcc + (s.kg * s.reps), 0), 0);
+        const items = this.filterItems(this.data.gym, this.filters.gym, ['nombre', 'fecha', 'ejercicios']);
+        if(!this.data.gym.length) return c.innerHTML = this.emptyStateHTML('Aún no hay sesiones de gimnasio. Pulsa «Empezar Entrenamiento» para registrar la primera.', null, null);
+        if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', null, null);
+        c.innerHTML = items.map(item => {
+            const vol = item.volumenTotal || item.ejercicios.reduce((acc, ej) => acc + ej.series.reduce((sAcc, s) => sAcc + ((parseFloat(s.kg) || 0) * (parseInt(s.reps) || 0)), 0), 0);
+            const timeTot = item.tiempoTotal || item.ejercicios.reduce((acc, ej) => acc + ej.series.reduce((sAcc, s) => sAcc + (isTimeSeries(s) ? parseFloat(s.tiempoSeg) || 0 : 0), 0), 0);
             return `
             <div class="bg-[#1f1f23] p-5 rounded-lg border border-zinc-800/60">
                 <div class="flex justify-between items-center mb-4">
                     <div>
                         <div class="flex flex-wrap items-center gap-2">
-                            <h4 class="font-bold text-base text-white">${item.nombre}</h4>
+                            <h4 class="font-bold text-base text-white">${escapeHtml(item.nombre)}</h4>
                             <span class="text-[10px] font-bold bg-amber-500/15 text-amber-400 px-2 py-0.5 rounded border border-amber-500/20">${Math.round(vol).toLocaleString()} kg totales</span>
                             ${item.duracion ? `<span class="text-[10px] font-semibold bg-zinc-800 text-zinc-400 px-2 py-0.5 rounded">⏱ ${item.duracion}</span>` : ''}
+                            ${timeTot > 0 ? `<span class="text-[10px] font-bold bg-sky-500/15 text-sky-400 px-2 py-0.5 rounded border border-sky-500/20">⏱ ${fmtMMSS(timeTot)} tiempo</span>` : ''}
                         </div>
                         <span class="text-[11px] text-zinc-500">${item.fecha}</span>
                     </div>
-                    <button onclick="app.deleteItem('gym', '${item.id}')" class="text-xs text-red-500 hover:text-red-400"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                    <div class="flex items-start gap-1 shrink-0">
+                        <button onclick="app.editItem('gym', '${item.id}')" class="text-xs text-amber-500 hover:text-amber-400 p-2" title="Editar sesión" aria-label="Editar sesión de gimnasio"><i data-lucide="edit-3" class="w-4 h-4"></i></button>
+                        <button onclick="app.deleteItem('gym', '${item.id}')" class="text-xs text-red-500 hover:text-red-400 p-2" title="Eliminar sesión" aria-label="Eliminar sesión de gimnasio"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                    </div>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                     ${item.ejercicios.map(ej => `
                         <div class="bg-[#121215] p-3 rounded-lg border border-zinc-800">
-                            <span class="text-xs font-bold text-amber-500 block mb-2">${ej.ejercicio}</span>
+                            <span class="text-xs font-bold text-amber-500 block mb-2">${escapeHtml(ej.ejercicio)}</span>
                             <div class="space-y-1">
                                 ${ej.series.map((s, i) => {
                                     const tag = s.type === 'warmup' ? '<span class="text-sky-400 font-bold">[W]</span>' : (s.type === 'failure' ? '<span class="text-red-400 font-bold">[F]</span>' : '');
+                                    const val = isTimeSeries(s) ? fmtMMSS(s.tiempoSeg) : `${s.kg} kg × ${s.reps} reps`;
                                     return `
                                     <div class="text-[11px] text-zinc-400 flex justify-between bg-[#1a1a1f] px-2 py-1 rounded">
                                         <span>Serie ${i+1} ${tag} ${s.done ? '✓' : ''}</span>
-                                        <span class="text-zinc-200 font-semibold">${s.kg} kg × ${s.reps} reps</span>
+                                        <span class="text-zinc-200 font-semibold">${val}</span>
                                     </div>
                                 `;}).join('')}
                             </div>
@@ -2204,16 +3173,21 @@ class AthleticsApp {
     renderTestsList() {
         const c = document.getElementById('lista-tests');
         if (!c) return;
-        if(!this.data.tests.length) return c.innerHTML = `<p class="text-sm text-zinc-500">Vacío.</p>`;
-        c.innerHTML = this.data.tests.map(item => `
+        const items = this.filterItems(this.data.tests, this.filters.tests, ['ejercicio', 'subtipo', 'fecha', 'resultado']);
+        if(!this.data.tests.length) return c.innerHTML = this.emptyStateHTML('Aún no hay tests registrados. Registra el primero con el formulario de arriba.', 'Ir al formulario', "document.getElementById('form-test-gym').scrollIntoView({behavior:'smooth'})");
+        if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', null, null);
+        c.innerHTML = items.map(item => `
             <div class="bg-[#1f1f23] p-4 rounded-lg border border-zinc-800 flex justify-between items-center">
                 <div>
                     <span class="text-[10px] text-zinc-500 font-medium">${item.fecha} - ${item.tipo === 'gimnasio'?'FUERZA (1RM)':'LANZAMIENTOS / CAMPO'}</span>
-                    <h4 class="text-sm font-bold text-white mt-1">${item.tipo === 'gimnasio'?item.ejercicio:item.subtipo}</h4>
+                    <h4 class="text-sm font-bold text-white mt-1">${item.tipo === 'gimnasio' ? escapeHtml(item.ejercicio) : escapeHtml(item.subtipo)}</h4>
                     <p class="text-sm text-amber-500 font-extrabold mt-0.5">${item.tipo === 'gimnasio'?`${item.resultado} kg`:`${item.resultado} m`}</p>
                     ${item.tipo === 'lanzamientos' ? `<p class="text-[10px] text-zinc-500 mt-1.5 leading-tight">Promedio: ${item.promedio}m <br> Intentos: ${item.intentos.join(', ')}</p>` : ''}
                 </div>
-                <button onclick="app.deleteItem('tests', '${item.id}')" class="text-xs text-red-500 p-2"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                <div class="flex items-center gap-1 shrink-0">
+                    <button onclick="app.editItem('tests', '${item.id}')" class="text-xs text-amber-500 hover:text-amber-400 p-2" title="Editar test" aria-label="Editar test"><i data-lucide="edit-3" class="w-4 h-4"></i></button>
+                    <button onclick="app.deleteItem('tests', '${item.id}')" class="text-xs text-red-500 p-2" title="Eliminar test" aria-label="Eliminar test"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                </div>
             </div>
         `).join('');
     }
@@ -2221,30 +3195,35 @@ class AthleticsApp {
     renderCompeticionesList() {
         const c = document.getElementById('lista-competiciones');
         if (!c) return;
-        if(!this.data.competiciones.length) return c.innerHTML = `<p class="text-sm text-zinc-500">Vacío.</p>`;
-        c.innerHTML = this.data.competiciones.map(item => `
+        const items = this.filterItems(this.data.competiciones, this.filters.competiciones, ['nombre', 'disciplina', 'resultado', 'fecha', 'notas']);
+        if(!this.data.competiciones.length) return c.innerHTML = this.emptyStateHTML('Aún no hay competiciones registradas. Registra la primera con el formulario de arriba.', 'Ir al formulario', "document.getElementById('form-competicion').scrollIntoView({behavior:'smooth'})");
+        if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', null, null);
+        c.innerHTML = items.map(item => `
             <div class="bg-[#1f1f23] p-5 rounded-lg border border-zinc-800 flex justify-between items-start">
                 <div class="w-full">
                     <div class="flex flex-wrap items-center gap-2 mb-2">
-                        <span class="text-xs font-bold text-amber-500 uppercase">${item.disciplina}</span> 
+                        <span class="text-xs font-bold text-amber-500 uppercase">${escapeHtml(item.disciplina)}</span> 
                         <span class="text-[11px] text-zinc-500 border-l border-zinc-700 pl-2">${item.fecha}</span>
-                        ${item.viento ? `<span class="text-[10px] font-bold text-cyan-400 bg-cyan-950/40 px-2 py-0.5 rounded ml-2 border border-cyan-900/50">Viento: ${item.viento} m/s</span>` : ''}
+                        ${item.viento ? `<span class="text-[10px] font-bold text-cyan-400 bg-cyan-950/40 px-2 py-0.5 rounded ml-2 border border-cyan-900/50">Viento: ${escapeHtml(item.viento)} m/s</span>` : ''}
                     </div>
                     
                     <div class="flex justify-between items-start w-full">
                         <div>
-                            <h4 class="text-base font-bold text-white leading-none">${item.nombre}</h4>
-                            <p class="text-2xl font-black text-amber-400 mt-2">${item.resultado}</p>
-                            ${item.notas ? `<p class="text-xs text-zinc-400 mt-1 flex items-center gap-1"><i data-lucide="info" class="w-3 h-3"></i> ${item.notas}</p>` : ''}
+                            <h4 class="text-base font-bold text-white leading-none">${escapeHtml(item.nombre)}</h4>
+                            <p class="text-2xl font-black text-amber-400 mt-2">${escapeHtml(item.resultado)}</p>
+                            ${item.notas ? `<p class="text-xs text-zinc-400 mt-1 flex items-center gap-1"><i data-lucide="info" class="w-3 h-3"></i> ${escapeHtml(item.notas)}</p>` : ''}
                         </div>
-                        <button onclick="app.deleteItem('competiciones', '${item.id}')" class="text-xs text-red-500 p-2 hover:bg-red-500/10 rounded"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                        <div class="flex items-start gap-1 shrink-0">
+                            <button onclick="app.editItem('competiciones', '${item.id}')" class="text-xs text-amber-500 hover:text-amber-400 p-2" title="Editar competición" aria-label="Editar competición"><i data-lucide="edit-3" class="w-4 h-4"></i></button>
+                            <button onclick="app.deleteItem('competiciones', '${item.id}')" class="text-xs text-red-500 p-2 hover:bg-red-500/10 rounded" title="Eliminar competición" aria-label="Eliminar competición"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                        </div>
                     </div>
 
                     ${item.intentos && item.intentos.length > 0 ? `
                         <div class="mt-3 bg-[#121215] p-2.5 rounded border border-zinc-800">
                             <span class="text-[10px] uppercase font-bold text-zinc-500 block mb-1">Intentos:</span>
                             <div class="flex flex-wrap gap-2 text-sm text-zinc-300">
-                                ${item.intentos.map((int, i) => `<span><span class="text-zinc-600 text-[10px]">#${i+1}</span> ${int}</span>`).join('<span class="text-zinc-700">|</span>')}
+                                ${item.intentos.map((int, i) => `<span><span class="text-zinc-600 text-[10px]">#${i+1}</span> ${escapeHtml(int)}</span>`).join('<span class="text-zinc-700">|</span>')}
                             </div>
                         </div>
                     ` : ''}
@@ -2252,7 +3231,7 @@ class AthleticsApp {
                     ${item.progresion ? `
                         <div class="mt-3 bg-[#121215] p-2.5 rounded border border-zinc-800">
                             <span class="text-[10px] uppercase font-bold text-zinc-500 block mb-1">Progresión:</span>
-                            <p class="text-sm text-zinc-300 font-medium">${item.progresion}</p>
+                            <p class="text-sm text-zinc-300 font-medium">${escapeHtml(item.progresion)}</p>
                         </div>
                     ` : ''}
 
@@ -2262,8 +3241,8 @@ class AthleticsApp {
                             <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2">
                                 ${Object.entries(item.combinadas).map(([k,v]) => `
                                     <div class="bg-[#1a1a1f] p-1.5 rounded text-center">
-                                        <div class="text-[9px] text-zinc-500 uppercase font-bold truncate">${k}</div>
-                                        <div class="text-xs text-amber-500 font-black">${v}</div>
+                                        <div class="text-[9px] text-zinc-500 uppercase font-bold truncate">${escapeHtml(k)}</div>
+                                        <div class="text-xs text-amber-500 font-black">${escapeHtml(v)}</div>
                                     </div>
                                 `).join('')}
                             </div>
@@ -2276,13 +3255,15 @@ class AthleticsApp {
 
     renderPBSummary(pbs) {
         const c1 = document.getElementById('pb-summary-list'), c2 = document.getElementById('comp-pb-list');
-        const keys = Object.keys(pbs);
-        if(!keys.length) return [c1,c2].forEach(c => { if(c) c.innerHTML = `<p class="text-sm text-zinc-500">Vacío.</p>`;});
-        
+        const allKeys = Object.keys(pbs);
+        const q = (this.filters.dashboard || '').trim().toLowerCase();
+        const keys = q ? allKeys.filter(k => k.toLowerCase().includes(q)) : allKeys;
+        if(!keys.length) return [c1,c2].forEach(c => { if(c) c.innerHTML = this.emptyStateHTML(allKeys.length ? 'Nada coincide con esa búsqueda.' : 'Aún no hay marcas personales. Registra tests o competiciones para ver tus PB aquí.', null, null);});
+
         const html = keys.map(k => `
             <div class="flex justify-between items-center py-2.5 border-b border-zinc-800 last:border-0">
-                <span class="text-sm font-medium text-zinc-300 uppercase">${k}</span>
-                <span class="text-base font-black text-amber-500">${pbs[k]}</span>
+                <span class="text-sm font-medium text-zinc-300 uppercase">${escapeHtml(k)}</span>
+                <span class="text-base font-black text-amber-500">${escapeHtml(pbs[k])}</span>
             </div>
         `).join('');
         if(c1) c1.innerHTML = html; if(c2) c2.innerHTML = html;
@@ -2449,7 +3430,7 @@ class AthleticsApp {
                 return `
                     <tr class="hover:bg-[#1a1a20] transition">
                         <td class="py-3 px-4 font-bold">${medal}</td>
-                        <td class="py-3 px-4 text-white font-bold">${item.name}</td>
+                        <td class="py-3 px-4 text-white font-bold">${escapeHtml(item.name)}</td>
                         <td class="py-3 px-4 text-right text-amber-400 font-black text-base">${item.score}</td>
                         <td class="py-3 px-4 text-center text-xs text-zinc-500">${item.date}</td>
                     </tr>
@@ -2468,7 +3449,7 @@ class AthleticsApp {
 
         // DASHBOARD 1: CARGA MENSUAL
         const ctxDashDoughnut = document.getElementById('dashDoughnutChart');
-        if (ctxDashDoughnut) {
+        if (ctxDashDoughnut && this.isChartVisible(ctxDashDoughnut)) {
             if (this.dashDoughnutInstance) this.dashDoughnutInstance.destroy();
             
             const mesesNombres = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
@@ -2531,7 +3512,7 @@ class AthleticsApp {
 
         // DASHBOARD 2: POLAR AREA
         const ctxDashRadar = document.getElementById('dashRadarChart');
-        if (ctxDashRadar) {
+        if (ctxDashRadar && this.isChartVisible(ctxDashRadar)) {
             if (this.dashRadarInstance) this.dashRadarInstance.destroy();
             
             const numGym = this.data.gym.length;
@@ -2566,7 +3547,7 @@ class AthleticsApp {
 
         // GRÁFICO DE PROGRESIÓN DE GIMNASIO
         const ctxGymProg = document.getElementById('gymProgressionChart');
-        if (ctxGymProg) {
+        if (ctxGymProg && this.isChartVisible(ctxGymProg)) {
             const gymSelect = document.getElementById('gym-chart-filter');
             let opcionesEjercicios = new Set();
             
@@ -2592,10 +3573,14 @@ class AthleticsApp {
                         let desgloseStr = [];
 
                         ejData.series.forEach((serie, idx) => {
-                            if (serie.kg > maxKg) maxKg = serie.kg;
-                            const rmEst = serie.kg * (1 + 0.0333 * serie.reps);
+                            // RONDA 2: las series de tiempo no tienen kg/reps.
+                            if (isTimeSeries(serie)) { desgloseStr.push(`Serie ${idx + 1}: ${fmtMMSS(serie.tiempoSeg)}`); return; }
+                            const kg = parseFloat(serie.kg) || 0;
+                            const reps = parseInt(serie.reps) || 0;
+                            if (kg > maxKg) maxKg = kg;
+                            const rmEst = kg * (1 + 0.0333 * reps);
                             if (rmEst > bestRmEst) bestRmEst = rmEst;
-                            desgloseStr.push(`Serie ${idx + 1}: ${serie.kg} kg × ${serie.reps} reps`);
+                            desgloseStr.push(`Serie ${idx + 1}: ${kg} kg × ${reps} reps`);
                         });
 
                         gymData.push({
@@ -2660,7 +3645,7 @@ class AthleticsApp {
 
         // GRÁFICO DE TESTS 
         const ctxTest = document.getElementById('testChart');
-        if (ctxTest) {
+        if (ctxTest && this.isChartVisible(ctxTest)) {
             const filterSelect = document.getElementById('test-chart-filter-name');
             if (filterSelect) {
                 const nombresUnicos = [...new Set(this.data.tests.map(t => t.tipo === 'gimnasio' ? t.ejercicio : t.subtipo))];
@@ -2698,7 +3683,7 @@ class AthleticsApp {
 
         // GRÁFICO DE COMPETICIONES
         const ctxComp = document.getElementById('compChart');
-        if (ctxComp) {
+        if (ctxComp && this.isChartVisible(ctxComp)) {
             const compSelect = document.getElementById('comp-chart-filter-disc');
             if (compSelect) {
                 const distinctDiscs = [...new Set(this.data.competiciones.map(c => c.disciplina))];
