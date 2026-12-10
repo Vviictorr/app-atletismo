@@ -69,7 +69,7 @@
         }
         #toast-container {
             position: fixed;
-            top: 1.25rem;
+            bottom: 1.25rem;
             right: 1.25rem;
             z-index: 60;
             display: flex;
@@ -221,6 +221,7 @@
                     <span id="summary-sets" class="text-base font-black text-emerald-400">0</span>
                 </div>
             </div>
+            <div id="summary-time-row" class="hidden -mt-3 mb-5 text-center text-xs text-sky-400 font-bold">⏱ Tiempo en ejercicios de tiempo: <span id="summary-time">00:00</span></div>
 
             <div id="summary-highlights" class="space-y-2 mb-6"></div>
 
@@ -417,6 +418,30 @@
                 <div id="dash-consistency-heatmap" class="grid grid-cols-12 gap-1.5 sm:gap-2"></div>
             </div>
 
+            <!-- MEJORA-V2: RESUMEN SEMANAL (calculado solo con los datos existentes) -->
+            <div class="solid-card p-6">
+                <h3 class="font-bold text-base text-white flex items-center gap-2 mb-1">
+                    <i data-lucide="calendar-check" class="w-5 h-5 text-amber-500"></i> Resumen de esta semana
+                </h3>
+                <p class="text-xs text-zinc-400 mb-4">Últimos 7 días, comparado con los 7 días anteriores.</p>
+                <div id="dash-weekly-summary"></div>
+            </div>
+
+            <!-- MEJORA-V2: COPIA DE SEGURIDAD -->
+            <div class="solid-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                    <h3 class="font-bold text-base text-white flex items-center gap-2">
+                        <i data-lucide="shield-check" class="w-5 h-5 text-amber-500"></i> Copia de seguridad
+                    </h3>
+                    <p class="text-xs text-zinc-400 mt-1 max-w-xl">Exporta tus datos en JSON con el mismo formato que se guarda en la nube. Al restaurar, se sobrescriben los datos actuales solo después de que lo confirmes.</p>
+                </div>
+                <div class="flex flex-wrap gap-2 shrink-0">
+                    <button type="button" onclick="app.exportBackup()" class="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-black text-xs font-black rounded-lg transition flex items-center gap-1.5"><i data-lucide="download" class="w-4 h-4"></i> Exportar copia (JSON)</button>
+                    <button type="button" onclick="document.getElementById('backup-file-input').click()" class="px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold rounded-lg border border-zinc-700 transition flex items-center gap-1.5"><i data-lucide="upload" class="w-4 h-4"></i> Importar copia</button>
+                    <input type="file" id="backup-file-input" accept=".json,application/json" class="hidden" onchange="app.importBackupFile(this)">
+                </div>
+            </div>
+
             <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
                 <div class="solid-card p-6 lg:col-span-5 flex flex-col justify-between">
                     <div>
@@ -452,6 +477,7 @@
                     <h3 class="font-bold text-base mb-4 flex items-center gap-2 text-white">
                         <i data-lucide="medal" class="w-5 h-5 text-amber-500"></i> Récords (PB)
                     </h3>
+                    <input type="search" id="filter-dashboard" oninput="app.setFilter('dashboard', this.value)" placeholder="Buscar PB por disciplina…" aria-label="Buscar en récords personales" class="w-full px-3 py-2 mb-3 text-sm">
                     <div id="pb-summary-list" class="space-y-3 flex-1 overflow-y-auto pr-2"></div>
                 </div>
             </div>
@@ -490,6 +516,7 @@
 
             <div class="solid-card p-6">
                 <h3 class="font-bold text-base mb-4 text-white flex items-center gap-2"><i data-lucide="history" class="w-5 h-5 text-zinc-400"></i> Historial Específico</h3>
+                <input type="search" id="filter-especifico" oninput="app.setFilter('especifico', this.value)" placeholder="Buscar por disciplina, contenido o fecha…" aria-label="Buscar en historial específico" class="w-full px-4 py-2 mb-4 text-sm">
                 <div id="lista-especifico" class="space-y-3"></div>
             </div>
         </section>
@@ -551,6 +578,15 @@
             <!-- 2. ENTRENAMIENTO EN VIVO (CON PANTALLA DE INICIO + CRONO CONTROLADO) -->
             <div class="solid-card p-6 border-emerald-500/30">
                 
+                <!-- RONDA 2: aviso de entreno sin terminar (borrador local) -->
+                <div id="gym-draft-banner" class="hidden mb-4 p-4 rounded-xl border border-amber-500/50 bg-amber-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <p class="text-sm text-amber-200"><span class="font-black">⏱ Tienes un entreno sin terminar.</span> <span id="gym-draft-text"></span></p>
+                    <div class="flex gap-2 shrink-0">
+                        <button type="button" onclick="app.restoreGymDraft()" class="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-black text-xs font-black rounded-lg transition">Continuar entreno</button>
+                        <button type="button" onclick="app.discardGymDraft()" class="px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold rounded-lg border border-zinc-700 transition">Descartar</button>
+                    </div>
+                </div>
+
                 <!-- VISTA A: LANZADOR PRE-ENTRENAMIENTO -->
                 <div id="gym-preworkout-launcher" class="flex flex-col md:flex-row items-center justify-between gap-6 py-2">
                     <div class="flex items-start gap-4">
@@ -592,7 +628,7 @@
                             <p class="text-xs text-zinc-400 mt-1">Toca el número de serie para cambiar entre <strong class="text-zinc-200">Efectiva</strong>, <strong class="text-sky-400">W (Calentamiento)</strong> o <strong class="text-red-400">F (Fallo)</strong>. Marca <strong class="text-emerald-400">✓</strong> para iniciar el descanso.</p>
                         </div>
 
-                        <div class="grid grid-cols-3 gap-2 sm:gap-3 bg-[#0b0b0c] p-2.5 rounded-xl border border-zinc-800">
+                        <div class="grid grid-cols-4 gap-2 sm:gap-3 bg-[#0b0b0c] p-2.5 rounded-xl border border-zinc-800">
                             <div class="px-2 sm:px-3 text-center border-r border-zinc-800">
                                 <span class="block text-[9px] uppercase font-bold text-zinc-500">Duración</span>
                                 <span id="gym-session-timer" class="text-sm sm:text-base font-black text-emerald-400 tabular-nums">00:00</span>
@@ -601,9 +637,13 @@
                                 <span class="block text-[9px] uppercase font-bold text-zinc-500">Series ✓</span>
                                 <span id="gym-live-sets-count" class="text-sm sm:text-base font-black text-white tabular-nums">0 / 1</span>
                             </div>
-                            <div class="px-2 sm:px-3 text-center">
+                            <div class="px-2 sm:px-3 text-center border-r border-zinc-800">
                                 <span class="block text-[9px] uppercase font-bold text-zinc-500">Volumen</span>
                                 <span id="gym-live-volume" class="text-sm sm:text-base font-black text-amber-400 tabular-nums">0 kg</span>
+                            </div>
+                            <div class="px-2 sm:px-3 text-center">
+                                <span class="block text-[9px] uppercase font-bold text-zinc-500">Tiempo</span>
+                                <span id="gym-live-time" class="text-sm sm:text-base font-black text-sky-400 tabular-nums">00:00</span>
                             </div>
                         </div>
                     </div>
@@ -788,6 +828,7 @@
             <!-- 6. HISTORIAL DE GIMNASIO -->
             <div class="solid-card p-6">
                 <h3 class="font-bold text-base mb-4 text-white flex items-center gap-2"><i data-lucide="book-open" class="w-5 h-5 text-zinc-400"></i> Historial de Gimnasio</h3>
+                <input type="search" id="filter-gym" oninput="app.setFilter('gym', this.value)" placeholder="Buscar por nombre, ejercicio o fecha…" aria-label="Buscar en historial de gimnasio" class="w-full px-4 py-2 mb-4 text-sm">
                 <div id="lista-gym" class="space-y-3"></div>
             </div>
         </section>
@@ -827,6 +868,7 @@
                         </div>
                         <div>
                             <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Ejercicio de tu Catálogo</label>
+                            <input type="search" id="test-gym-ejercicio-search" oninput="app.onTestExerciseSearch(this.value)" placeholder="Buscar ejercicio…" aria-label="Buscar ejercicio" class="w-full px-4 py-2 mb-2 text-sm">
                             <select id="test-gym-ejercicio" class="w-full px-4 py-2 font-bold text-white"></select>
                         </div>
                         <div>
@@ -864,6 +906,7 @@
 
             <div class="solid-card p-6">
                 <h3 class="font-bold text-base mb-4 text-white flex items-center gap-2"><i data-lucide="list" class="w-5 h-5 text-zinc-400"></i> Historial de Tests Registrados</h3>
+                <input type="search" id="filter-tests" oninput="app.setFilter('tests', this.value)" placeholder="Buscar por ejercicio, disciplina o fecha…" aria-label="Buscar en historial de tests" class="w-full px-4 py-2 mb-4 text-sm">
                 <div id="lista-tests" class="space-y-3"></div>
             </div>
         </section>
@@ -986,6 +1029,7 @@
 
             <div class="solid-card p-6">
                 <h3 class="font-bold text-base mb-4 text-white flex items-center gap-2"><i data-lucide="archive" class="w-5 h-5 text-zinc-400"></i> Historial de Competiciones</h3>
+                <input type="search" id="filter-competiciones" oninput="app.setFilter('competiciones', this.value)" placeholder="Buscar por campeonato, disciplina o fecha…" aria-label="Buscar en historial de competiciones" class="w-full px-4 py-2 mb-4 text-sm">
                 <div id="lista-competiciones" class="space-y-3"></div>
             </div>
         </section>
@@ -1083,6 +1127,27 @@
 
     </main>
 
+    <!-- MEJORA-V2: NAVEGACION INFERIOR MOVIL (solo pantallas pequeñas) -->
+    <nav id="mobile-bottom-nav" class="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0b0b0c]/95 backdrop-blur border-t border-zinc-800" aria-label="Navegación principal">
+        <div class="grid grid-cols-7">
+            <button type="button" onclick="app.switchTab('dashboard')" class="bottom-nav-btn text-amber-400 flex flex-col items-center gap-0.5 py-2 text-[9px] font-bold" data-target="dashboard" aria-label="Dashboard"><i data-lucide="layout-dashboard" class="w-5 h-5"></i>Inicio</button>
+            <button type="button" onclick="app.switchTab('especifico')" class="bottom-nav-btn text-zinc-400 flex flex-col items-center gap-0.5 py-2 text-[9px] font-bold" data-target="especifico" aria-label="Trabajo específico"><i data-lucide="timer" class="w-5 h-5"></i>Específ.</button>
+            <button type="button" onclick="app.switchTab('gimnasio')" class="bottom-nav-btn text-zinc-400 flex flex-col items-center gap-0.5 py-2 text-[9px] font-bold" data-target="gimnasio" aria-label="Gimnasio"><i data-lucide="dumbbell" class="w-5 h-5"></i>Gym</button>
+            <button type="button" onclick="app.switchTab('tests')" class="bottom-nav-btn text-zinc-400 flex flex-col items-center gap-0.5 py-2 text-[9px] font-bold" data-target="tests" aria-label="Tests"><i data-lucide="target" class="w-5 h-5"></i>Tests</button>
+            <button type="button" onclick="app.switchTab('competiciones')" class="bottom-nav-btn text-zinc-400 flex flex-col items-center gap-0.5 py-2 text-[9px] font-bold" data-target="competiciones" aria-label="Competiciones"><i data-lucide="award" class="w-5 h-5"></i>Comp.</button>
+            <button type="button" onclick="app.switchTab('arcade')" class="bottom-nav-btn text-zinc-400 flex flex-col items-center gap-0.5 py-2 text-[9px] font-bold" data-target="arcade" aria-label="Arcade"><i data-lucide="gamepad-2" class="w-5 h-5"></i>Arcade</button>
+            <button type="button" onclick="app.switchTab('ranking')" class="bottom-nav-btn text-zinc-400 flex flex-col items-center gap-0.5 py-2 text-[9px] font-bold" data-target="ranking" aria-label="Ranking global"><i data-lucide="globe" class="w-5 h-5"></i>Ranking</button>
+        </div>
+    </nav>
+
+    <script>
+        // MEJORA-V2: service worker de cache solo para archivos locales.
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js').catch(() => { /* sin conexion offline: la app sigue funcionando online */ });
+            });
+        }
+    </script>
     <script type="module" src="app.js"></script>
 </body>
 </html>

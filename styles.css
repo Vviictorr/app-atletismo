@@ -41,3 +41,17 @@ canvas { touch-action: none; user-select: none; }
 }
 @keyframes slideIn { to { opacity: 1; transform: translateX(0); } }
 @keyframes fadeOut { to { opacity: 0; transform: translateX(100%); } }
+
+/* ==========================================
+   MEJORA-V2: toasts con tipo, foco visible y movil
+   ========================================== */
+.toast-success { border-left-color: #10b981; }
+.toast-error { border-left-color: #ef4444; }
+.toast-info { border-left-color: #3b82f6; }
+:focus-visible { outline: 2px solid #f59e0b; outline-offset: 2px; }
+#mobile-bottom-nav { padding-bottom: env(safe-area-inset-bottom); }
+@media (max-width: 640px) {
+    /* Evita el zoom automatico de iOS al enfocar un campo y da dianas tactiles de 44px */
+    input, select, textarea { font-size: 16px; }
+    .tab-btn { min-height: 44px; }
+}
