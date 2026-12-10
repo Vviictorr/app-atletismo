@@ -1,16 +1,91 @@
-body { font-family: 'Inter', sans-serif; background-color: #0b0b0c; color: #f4f4f5; }
-.solid-card { background-color: #16161a; border: 1px solid #27272a; border-radius: 1rem; }
-.header-bg { background-color: #121215; border-bottom: 1px solid #27272a; }
-.tab-btn { background-color: #1f1f23; color: #a1a1aa; border: 1px solid #27272a; transition: all 0.2s ease; }
-.tab-btn:hover { background-color: #27272a; color: #e4e4e7; }
-.tab-btn.active { background-color: #f59e0b; color: #000000; font-weight: 700; border-color: #f59e0b; }
-input, select, textarea { background-color: #0b0b0c !important; border: 1px solid #27272a !important; color: #ffffff !important; border-radius: 0.5rem !important; }
-input:focus, select:focus, textarea:focus { border-color: #f59e0b !important; outline: none !important; box-shadow: 0 0 0 1px #f59e0b !important; }
+/* ============================================================
+   ATHLETICS PRO — RONDA 3: diseño limpio estilo vista previa
+   Tokens copiados de la vista previa (paleta clara, Barlow /
+   Barlow Condensed, radio 18px, un solo acento verde).
+   Solo presentación: no cambia datos, IDs ni lógica.
+   ============================================================ */
+:root {
+    --bg: #eef1ec;
+    --bg-2: #e3e9e1;
+    --surface: #ffffff;
+    --surface-2: #f4f7f2;
+    --ink: #131a15;
+    --ink-2: #4c5a50;
+    --ink-3: #84917f;
+    --line: #d8ded2;
+    --accent: #5da400;
+    --accent-strong: #4c8a00;
+    --accent-soft: #e6f3cf;
+    --volt: #c6f24e;
+    --danger: #c93a2e;
+    --gold: #b98a12;
+    --radius: 18px;
+    --shadow: 0 10px 30px rgba(19, 26, 21, 0.10);
+    --shadow-sm: 0 2px 10px rgba(19, 26, 21, 0.06);
+}
+
+body {
+    font-family: 'Barlow', 'Inter', system-ui, sans-serif;
+    background-color: var(--bg);
+    color: var(--ink);
+}
+h1, h2, h3, .font-black, .gym-ej-nombre, .serie-time-display,
+#gym-session-timer, #rest-timer-display, .rank-name {
+    font-family: 'Barlow Condensed', 'Barlow', 'Inter', system-ui, sans-serif;
+    letter-spacing: 0.03em;
+}
+h1, h2, h3 { text-transform: none; }
+
+/* Tarjetas y cabecera */
+.solid-card {
+    background-color: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow-sm);
+}
+.header-bg {
+    background-color: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line);
+}
+
+/* Pestañas como píldoras (estilo vista previa) */
+.tab-btn {
+    background-color: var(--surface);
+    color: var(--ink-2);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    font-weight: 600;
+    transition: all 0.2s ease;
+    min-height: 48px;
+}
+.tab-btn:hover { background-color: var(--surface-2); color: var(--ink); }
+.tab-btn.active {
+    background-color: var(--ink);
+    color: #ffffff;
+    font-weight: 700;
+    border-color: var(--ink);
+}
+
+/* Formularios claros */
+input, select, textarea {
+    background-color: var(--surface-2) !important;
+    border: 1px solid var(--line) !important;
+    color: var(--ink) !important;
+    border-radius: 12px !important;
+    min-height: 44px;
+}
+input:focus, select:focus, textarea:focus {
+    border-color: var(--accent) !important;
+    outline: none !important;
+    box-shadow: 0 0 0 1px var(--accent) !important;
+}
+input::placeholder, textarea::placeholder { color: var(--ink-3); }
 
 /* Slider personalizado de Gimnasio */
 input[type=range] {
     -webkit-appearance: none;
-    background: #27272a !important;
+    background: var(--line) !important;
     height: 8px;
     border-radius: 4px;
     border: none !important;
@@ -18,8 +93,8 @@ input[type=range] {
 input[type=range]::-webkit-slider-thumb {
     -webkit-appearance: none;
     height: 22px; width: 22px; border-radius: 50%;
-    background: #f59e0b; cursor: pointer;
-    box-shadow: 0 0 10px rgba(245, 158, 11, 0.5);
+    background: var(--accent); cursor: pointer;
+    box-shadow: 0 0 10px rgba(93, 164, 0, 0.5);
 }
 
 /* Bloqueo Táctil / Arcade para que el juego no deslice la pantalla */
@@ -27,31 +102,163 @@ canvas { touch-action: none; user-select: none; }
 
 /* Scrollbar personalizada */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-track { background: #0b0b0c; }
-::-webkit-scrollbar-thumb { background: #27272a; border-radius: 4px; }
-::-webkit-scrollbar-thumb:hover { background: #3f3f46; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: var(--ink-3); }
 
 /* Notificaciones (Toast) */
 #toast-container { position: fixed; bottom: 20px; right: 20px; z-index: 9999; display: flex; flex-direction: column; gap: 10px; }
 .toast {
-    background-color: #16161a; border-left: 4px solid #f59e0b; color: #fff;
-    padding: 12px 20px; border-radius: 6px; box-shadow: 0 4px 12px rgba(0,0,0,0.5);
+    background-color: var(--surface); border-left: 4px solid var(--accent); color: var(--ink);
+    padding: 12px 20px; border-radius: 12px; box-shadow: var(--shadow);
     font-size: 0.875rem; animation: slideIn 0.3s ease forwards, fadeOut 0.3s 2.7s ease forwards;
     opacity: 0; transform: translateX(100%);
 }
 @keyframes slideIn { to { opacity: 1; transform: translateX(0); } }
 @keyframes fadeOut { to { opacity: 0; transform: translateX(100%); } }
-
-/* ==========================================
-   MEJORA-V2: toasts con tipo, foco visible y movil
-   ========================================== */
 .toast-success { border-left-color: #10b981; }
 .toast-error { border-left-color: #ef4444; }
 .toast-info { border-left-color: #3b82f6; }
-:focus-visible { outline: 2px solid #f59e0b; outline-offset: 2px; }
-#mobile-bottom-nav { padding-bottom: env(safe-area-inset-bottom); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#mobile-bottom-nav { padding-bottom: env(safe-area-inset-bottom); background-color: var(--surface); border-top: 1px solid var(--line); }
 @media (max-width: 640px) {
-    /* Evita el zoom automatico de iOS al enfocar un campo y da dianas tactiles de 44px */
     input, select, textarea { font-size: 16px; }
     .tab-btn { min-height: 44px; }
+}
+
+/* ============================================================
+   RONDA 3: re-tematizado limpio de las utilidades oscuras
+   que la app usa en HTML y en las plantillas de app.js.
+   El acento ámbar pasa a verde; los fondos zinc oscuros
+   pasan a superficies claras. La barra de descanso y los
+   botones primarios verdes mantienen su fondo oscuro/verde
+   con texto claro (reglas explícitas más abajo).
+   ============================================================ */
+.bg-amber-500, .bg-amber-400 { background-color: var(--accent) !important; }
+.hover\:bg-amber-400:hover { background-color: var(--accent-strong) !important; }
+.text-amber-400, .text-amber-500 { color: var(--accent-strong) !important; }
+.border-amber-500 { border-color: var(--accent) !important; }
+.bg-amber-500\/15 { background-color: var(--accent-soft) !important; }
+.text-amber-300 { color: var(--accent-strong) !important; }
+.bg-emerald-500 { background-color: var(--accent) !important; }
+.text-emerald-400 { color: var(--accent-strong) !important; }
+.border-emerald-500\/30 { border-color: rgba(93, 164, 0, 0.35) !important; }
+.bg-emerald-500\/15 { background-color: var(--accent-soft) !important; }
+
+/* Fondos oscuros heredados -> superficies claras */
+.bg-\[\#0b0b0c\], .bg-\[\#121216\], .bg-\[\#141417\], .bg-\[\#1a1a20\],
+.bg-\[\#18181c\], .bg-\[\#18181f\], .bg-\[\#1f1f24\], .bg-zinc-800,
+.bg-zinc-900\/90, .bg-zinc-800\/80,
+.bg-\[\#0e0e12\], .bg-\[\#101014\], .bg-\[\#121215\], .bg-\[\#1a1a1f\],
+.bg-\[\#1f1f23\], .bg-\[\#27272a\] {
+    background-color: var(--surface-2) !important;
+}
+.bg-\[\#2a1215\] { background-color: #fdecea !important; }
+/* Textos claros heredados -> tinta (sobre superficies claras) */
+.text-white, .text-zinc-200, .text-zinc-300 { color: var(--ink) !important; }
+.text-zinc-400, .text-zinc-500 { color: var(--ink-2) !important; }
+/* Bordes oscuros heredados -> línea clara */
+.border-zinc-700, .border-zinc-800, .border-zinc-800\/80, .border-zinc-800\/90 {
+    border-color: var(--line) !important;
+}
+
+/* La barra de descanso sigue oscura como en la vista previa */
+#rest-timer-bar { background-color: rgba(19, 26, 21, 0.97) !important; border-color: rgba(198, 242, 78, 0.45) !important; border-radius: 20px !important; }
+#rest-timer-bar .text-white, #rest-timer-bar #rest-timer-display,
+#rest-timer-bar #rest-timer-exercise { color: #ffffff !important; }
+#rest-timer-bar .text-zinc-400 { color: #aab5a2 !important; }
+#rest-timer-progress { background-color: var(--volt) !important; }
+
+/* Botones primarios: texto negro sobre verde (como en la vista previa) */
+button.bg-amber-500, button.bg-emerald-500 { color: #131a15 !important; }
+
+/* ============================================================
+   RONDA 3: tarjetas de gimnasio limpias
+   ============================================================ */
+.gym-ex-card {
+    background-color: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 16px;
+    box-shadow: var(--shadow-sm);
+}
+.gym-ex-card .gym-ej-nombre {
+    font-family: 'Barlow Condensed', 'Barlow', sans-serif;
+    font-size: 1.35rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    min-height: 48px;
+}
+.gym-ej-search {
+    min-height: 48px;
+    border-radius: 14px !important;
+    padding-left: 44px !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2384917f' stroke-width='2.5' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='8'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: 14px center;
+}
+.serie-row {
+    background-color: var(--surface-2) !important;
+    border: 1px solid var(--line) !important;
+    border-radius: 12px !important;
+    min-height: 48px;
+}
+.serie-row input { min-height: 44px; text-align: center; font-weight: 700; }
+.serie-row.serie-completed { background-color: var(--accent-soft) !important; }
+.serie-row.serie-completed .btn-serie-check { background-color: var(--accent) !important; color: #fff !important; }
+/* Barra de progreso de rango: degradado verde -> voltio (vista previa) */
+.gym-rank-progress .rank-progress-fill,
+.rank-progress-fill {
+    background: linear-gradient(90deg, var(--accent), var(--volt)) !important;
+}
+.gym-rank-progress .rank-progress-track,
+.rank-progress-track {
+    background-color: var(--surface-2);
+    border: 1px solid var(--line);
+    height: 10px;
+    border-radius: 999px;
+    overflow: hidden;
+}
+/* Donut / círculo de porcentajes: cifra grande en Condensed */
+.donut-box, .donut-wrap { text-align: center; }
+
+/* Selector de ejercicio: grupos como secciones claras */
+.gym-ej-nombre optgroup { font-family: 'Barlow Condensed', sans-serif; text-transform: uppercase; color: var(--ink-2); }
+
+/* ============================================================
+   RONDA 3: modo oscuro (según la vista previa)
+   Si el móvil está en oscuro, vuelve la paleta oscura de la
+   vista previa y se deshacen los re-tematizados claros.
+   ============================================================ */
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #0b0f0c;
+        --bg-2: #10160f;
+        --surface: #161c17;
+        --surface-2: #1c241d;
+        --ink: #edf3ea;
+        --ink-2: #aab5a2;
+        --ink-3: #7d8a7c;
+        --line: #2c3a2e;
+        --accent: #8fd41e;
+        --accent-strong: #a8e635;
+        --accent-soft: #243512;
+        --shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+        --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.35);
+    }
+    .header-bg { background-color: rgba(22, 28, 23, 0.92); }
+    .tab-btn.active { background-color: var(--volt); color: var(--ink); border-color: var(--volt); }
+    .bg-\[\#0b0b0c\], .bg-\[\#121216\], .bg-\[\#141417\], .bg-\[\#1a1a20\],
+    .bg-\[\#18181c\], .bg-\[\#18181f\], .bg-\[\#1f1f24\], .bg-zinc-800,
+    .bg-zinc-900\/90, .bg-zinc-800\/80,
+    .bg-\[\#0e0e12\], .bg-\[\#101014\], .bg-\[\#121215\], .bg-\[\#1a1a1f\],
+    .bg-\[\#1f1f23\], .bg-\[\#27272a\] { background-color: var(--surface-2) !important; }
+    .bg-\[\#2a1215\] { background-color: #2a1215 !important; }
+    .text-white, .text-zinc-200, .text-zinc-300 { color: var(--ink) !important; }
+    .text-zinc-400, .text-zinc-500 { color: var(--ink-2) !important; }
+    .bg-amber-500, .bg-amber-400, .bg-emerald-500 { background-color: var(--accent) !important; }
+    .text-amber-400, .text-amber-500, .text-emerald-400 { color: var(--accent-strong) !important; }
+    #rest-timer-bar { background-color: rgba(19, 26, 21, 0.97) !important; }
+    #rest-timer-bar .text-white, #rest-timer-bar #rest-timer-display,
+    #rest-timer-bar #rest-timer-exercise { color: #ffffff !important; }
 }

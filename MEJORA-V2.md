@@ -250,9 +250,66 @@ del ranking (60 s) le da igual**: se queda como está (decisión 4, resuelta).
 - Cambiar una tarjeta de Peso a Tiempo (o al revés) vacía sus series
   (con confirmación previa).
 
+## Ronda 3 — diseño limpio estilo vista previa (2026-12-11, rama `mejora-v3-diseno-limpio`)
+
+Víctor dijo que la vista previa del gimnasio se veía más limpia y le
+funcionaba mejor que la app real, y pidió ese estilo en la app real.
+Se inspeccionó la vista previa (artefacto
+`athletics-pro-vista-previa-mejora-v2`) y se portaron sus tokens:
+fondo verde-grisáceo claro `#eef1ec`, tarjetas blancas de radio 18px,
+Barlow / Barlow Condensed, un solo acento verde `#5da400` y voltio
+`#c6f24e`, mucho aire y controles de 44–48 px.
+
+### Qué cambió (solo presentación)
+- `styles.css` (reescrito): variables de diseño claro/oscuro de la
+  vista previa; tarjetas, pestañas como píldoras, formularios claros,
+  tarjetas de gimnasio y filas de series limpias; buscador con lupa;
+  barra de rango con degradado verde → voltio; barra de descanso oscura
+  como en la vista previa; modo oscuro con la paleta oscura de la vista
+  previa (se activa con `prefers-color-scheme: dark`).
+- `Index.html`: fuentes Barlow / Barlow Condensed, `theme-color`
+  `#5da400`, estilos en línea del `body`/cabecera/tarjetas/pestañas/
+  formularios/toasts pasados a la paleta clara.
+- `app.js` (solo colores de gráficas y clases de plantilla): Chart.js
+  con rejilla `#d8ded2`, texto `#4c5a50`, acento `#5da400` y fuente
+  Barlow; tarjeta de gimnasio y filas de serie usan las clases limpias
+  de `styles.css`; buscador de ejercicios más grande y visible.
+- `manifest.json`: `theme_color` `#5da400`, fondo `#eef1ec`.
+
+### Qué NO cambió
+- Datos: `firebaseConfig`, colección `atletismo_users`,
+  `loadUserData()` / `saveToCloud()` / `resetData()` sin cambios
+  (diff 0 en esas zonas). Rangos, 1RM, cronómetros por hora de fin,
+  borrador local y resto de lógica intactos.
+- Funciones verificadas una a una tras el cambio (grep): gráficas
+  `dashDoughnut`, `dashRadar`, `gymProgressionChart`, `testChart`,
+  `compChart`; círculo de porcentajes; `crearNuevoEjercicio` y botón
+  «Nuevo Ejercicio»; `editItem`; copia de seguridad JSON
+  (`exportBackup`); buscadores en historiales; resumen semanal;
+  service worker; ejercicios de tiempo (`tiempoSeg`, `isTimeSeries`)
+  con cronómetro; descanso por hora de fin (`restEndTimestamp`,
+  `computeRestRemaining`); borrador (`GYM_DRAFT_KEY`) con aviso al
+  recargar; rangos y PRs; Top Global.
+- IDs: 121 usados por `app.js`, solo falta `btn-cancel-edit`, que se
+  crea por JS al editar (igual que en rondas 1 y 2). Todos los
+  `onclick="app.*"` resuelven a un método.
+
+### Pruebas
+- `node --check app.js` y `node --check sw.js`: OK.
+- Servidor local: `Index.html`, `app.js`, `styles.css`,
+  `manifest.json` y `sw.js` devuelven 200; `manifest.json` es JSON
+  válido.
+- No probado: inicio de sesión real ni guardado en Firestore (sin
+  credenciales), ni el aspecto final en un móvil real (sin navegador
+  en este entorno). Para probarlo: abrir la rama en el móvil, fijarse
+  en gimnasio (tarjetas blancas, buscador grande, rangos) y comprobar
+  que siguen las gráficas, el círculo y el botón «Nuevo Ejercicio».
+
 ## Decisiones pendientes para Víctor
-1. **¿Mergemos `mejora-v2` a `main` / hacemos push a GitHub?** De momento
-   NO: solo rama local, a la espera de su revisión.
+1. **Merge de `mejora-v2` a `main` — HECHO por Víctor (2026-12-11):**
+   fusionó el PR #1 (commit `2f53182`); `main` ya contiene la
+   mejora-v2. Esta Ronda 3 trabaja en la rama nueva
+   `mejora-v3-diseno-limpio` desde `origin/main`, sin tocar `main`.
 2. **Editar una sesión de gym recalcula PRs y rangos — RESUELTO
    (2026-12-10):** a Víctor le parece bien que al editar se recalculen
    como al guardar una nueva, si hizo PR en esa sesión.
