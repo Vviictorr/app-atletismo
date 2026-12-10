@@ -5,12 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Athletics Pro - Tracker &amp; Arcade</title>
     
-    <meta name="theme-color" content="#f59e0b">
+    <meta name="theme-color" content="#5da400">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23f59e0b' stroke='%23f59e0b' stroke-width='1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13 2L3 14h9l-1 8 10-12h-9l1-8z'/%3E%3C/svg%3E">
-    <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23f59e0b'%3E%3Cpath d='M13 2L3 14h9l-1 8 10-12h-9l1-8z'/%3E%3C/svg%3E">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%235da400' stroke='%235da400' stroke-width='1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13 2L3 14h9l-1 8 10-12h-9l1-8z'/%3E%3C/svg%3E">
+    <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%235da400'%3E%3Cpath d='M13 2L3 14h9l-1 8 10-12h-9l1-8z'/%3E%3C/svg%3E">
     
     <link rel="manifest" href="manifest.json">
     
@@ -21,50 +21,52 @@
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
     <!-- Google Fonts -->
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
     
     <link rel="stylesheet" href="styles.css">
 
     <style>
         body {
-            background-color: #09090b;
-            color: #f4f4f5;
-            font-family: 'Inter', sans-serif;
+            background-color: #eef1ec;
+            color: #131a15;
+            font-family: 'Barlow', 'Inter', sans-serif;
         }
         .header-bg {
-            background-color: rgba(11, 11, 12, 0.92);
+            background-color: rgba(255, 255, 255, 0.92);
             backdrop-filter: blur(12px);
-            border-bottom: 1px solid rgba(39, 39, 42, 0.8);
+            border-bottom: 1px solid #d8ded2;
         }
         .solid-card {
-            background-color: #141417;
-            border: 1px solid #27272a;
-            border-radius: 1rem;
+            background-color: #ffffff;
+            border: 1px solid #d8ded2;
+            border-radius: 18px;
+            box-shadow: 0 2px 10px rgba(19, 26, 21, 0.06);
         }
         input, select, textarea {
-            background-color: #0e0e11;
-            border: 1px solid #27272a;
-            border-radius: 0.5rem;
-            color: #f4f4f5;
+            background-color: #f4f7f2;
+            border: 1px solid #d8ded2;
+            border-radius: 12px;
+            color: #131a15;
         }
         input:focus, select:focus, textarea:focus {
             outline: none;
-            border-color: #f59e0b;
+            border-color: #5da400;
         }
         .tab-btn {
-            background-color: #141417;
-            color: #a1a1aa;
-            border: 1px solid #27272a;
+            background-color: #ffffff;
+            color: #4c5a50;
+            border: 1px solid #d8ded2;
+            border-radius: 999px;
             font-weight: 600;
         }
         .tab-btn:hover {
-            color: #ffffff;
-            border-color: #3f3f46;
+            color: #131a15;
+            border-color: #84917f;
         }
         .tab-btn.active {
-            background-color: #f59e0b;
-            color: #09090b;
-            border-color: #f59e0b;
+            background-color: #131a15;
+            color: #ffffff;
+            border-color: #131a15;
             font-weight: 800;
         }
         #toast-container {
@@ -77,9 +79,9 @@
             gap: 0.5rem;
         }
         .toast {
-            background-color: #18181b;
-            color: #f4f4f5;
-            border: 1px solid #3f3f46;
+            background-color: #ffffff;
+            color: #131a15;
+            border: 1px solid #d8ded2;
             padding: 0.75rem 1rem;
             border-radius: 0.75rem;
             font-size: 0.75rem;
@@ -152,8 +154,8 @@
         }
 
         .serie-completed {
-            background-color: rgba(16, 185, 129, 0.12) !important;
-            border-color: rgba(16, 185, 129, 0.45) !important;
+            background-color: #e6f3cf !important;
+            border-color: rgba(93, 164, 0, 0.45) !important;
         }
     </style>
 </head>

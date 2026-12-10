@@ -1518,14 +1518,14 @@ class AthleticsApp {
             : `<div class="col-span-1 text-center">Set</div><div class="col-span-3 text-center">Anterior</div><div class="col-span-3 text-center">Kilos (kg)</div><div class="col-span-2 text-center">Reps</div><div class="col-span-3 text-right pr-1">Hecho / Timer</div>`;
 
         const div = document.createElement('div');
-        div.className = "gym-ex-card bg-[#1a1a20] p-4 sm:p-5 rounded-xl border border-zinc-800 space-y-3";
+        div.className = "gym-ex-card space-y-3";
         div.dataset.exType = mode;
 
         div.innerHTML = `
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-zinc-800/80">
                 <div class="flex flex-wrap items-center gap-2 flex-1">
                     <div class="flex items-center gap-1.5 flex-1 min-w-[220px]">
-                        <input type="search" class="gym-ej-search px-3 py-1.5 text-xs bg-[#0b0b0c] border border-zinc-700 rounded-lg text-white w-32 sm:w-40" placeholder="Buscar ejercicio…" aria-label="Buscar ejercicio" oninput="app.onGymExerciseSearch(this)">
+                        <input type="search" class="gym-ej-search w-full sm:w-64 px-3 py-2.5 text-sm" placeholder="Buscar ejercicio…" aria-label="Buscar ejercicio" oninput="app.onGymExerciseSearch(this)">
                         <select onchange="app.onGymExerciseChange(this)" class="gym-ej-nombre flex-1 px-3 py-1.5 text-sm font-black border border-zinc-700 rounded-lg bg-[#0b0b0c] text-white">
                         ${optionsHTML}
                     </select>
@@ -1590,7 +1590,7 @@ class AthleticsApp {
         if (mode === 'tiempo') {
             const sec = Math.max(0, Math.round(tiempoSeg || 0));
             return `
-            <div class="grid grid-cols-12 gap-2 items-center serie-row bg-[#121216] p-1.5 rounded-lg border border-zinc-800/90 transition-colors${doneClass}" data-done="${done ? 'true' : 'false'}" data-settype="${setType}" data-setnum="${num}" data-time-sec="${sec}" data-time-start="0" data-time-running="false">
+            <div class="grid grid-cols-12 gap-2 items-center serie-row p-1.5 rounded-lg transition-colors${doneClass}" data-done="${done ? 'true' : 'false'}" data-settype="${setType}" data-setnum="${num}" data-time-sec="${sec}" data-time-start="0" data-time-running="false">
                 <div class="col-span-1 text-center">
                     <button type="button" onclick="app.cycleSetType(this)" class="${numClass}" title="Tocar para cambiar: Efectiva / Calentamiento (W) / Fallo (F)">${numLabel}</button>
                 </div>
@@ -1615,7 +1615,7 @@ class AthleticsApp {
         `;
         }
         return `
-            <div class="grid grid-cols-12 gap-2 items-center serie-row bg-[#121216] p-1.5 rounded-lg border border-zinc-800/90 transition-colors${doneClass}" data-done="${done ? 'true' : 'false'}" data-settype="${setType}" data-setnum="${num}" data-time-sec="0" data-time-start="0" data-time-running="false">
+            <div class="grid grid-cols-12 gap-2 items-center serie-row p-1.5 rounded-lg transition-colors${doneClass}" data-done="${done ? 'true' : 'false'}" data-settype="${setType}" data-setnum="${num}" data-time-sec="0" data-time-start="0" data-time-running="false">
                 <div class="col-span-1 text-center">
                     <button type="button" onclick="app.cycleSetType(this)" class="${numClass}" title="Tocar para cambiar: Efectiva / Calentamiento (W) / Fallo (F)">${numLabel}</button>
                 </div>
@@ -3444,8 +3444,8 @@ class AthleticsApp {
 
     renderCharts() {
         if (typeof Chart === 'undefined') return;
-        Chart.defaults.color = '#71717a';
-        Chart.defaults.font.family = 'Inter';
+        Chart.defaults.color = '#4c5a50';
+        Chart.defaults.font.family = 'Barlow';
 
         // DASHBOARD 1: CARGA MENSUAL
         const ctxDashDoughnut = document.getElementById('dashDoughnutChart');
@@ -3482,8 +3482,8 @@ class AthleticsApp {
 
             const ctx = ctxDashDoughnut.getContext('2d');
             const gradient = ctx.createLinearGradient(0, 0, 0, 200);
-            gradient.addColorStop(0, '#f59e0b');
-            gradient.addColorStop(1, 'rgba(245, 158, 11, 0.15)');
+            gradient.addColorStop(0, '#5da400');
+            gradient.addColorStop(1, 'rgba(93, 164, 0, 0.15)');
 
             this.dashDoughnutInstance = new Chart(ctxDashDoughnut, {
                 type: 'bar',
@@ -3493,7 +3493,7 @@ class AthleticsApp {
                         label: 'Sesiones Totales',
                         data: dataUltimosMeses,
                         backgroundColor: gradient,
-                        borderColor: '#f59e0b',
+                        borderColor: '#5da400',
                         borderWidth: 2,
                         borderRadius: 8,
                         borderSkipped: false
@@ -3503,8 +3503,8 @@ class AthleticsApp {
                     responsive: true, maintainAspectRatio: false,
                     plugins: { legend: { display: false } },
                     scales: {
-                        x: { grid: { display: false }, ticks: { color: '#a1a1aa', font: { size: 10, weight: 'bold' } } },
-                        y: { grid: { color: '#27272a' }, ticks: { color: '#71717a', stepSize: 1 } }
+                        x: { grid: { display: false }, ticks: { color: '#84917f', font: { size: 10, weight: 'bold' } } },
+                        y: { grid: { color: '#d8ded2' }, ticks: { color: '#71717a', stepSize: 1 } }
                     }
                 }
             });
@@ -3528,18 +3528,18 @@ class AthleticsApp {
                     labels: ['Fuerza / Gym', 'Trabajo Específico', 'Tests Mensuales', 'Competición'],
                     datasets: [{
                         data: hasData ? [numGym, numEsp, numTest, numComp] : [1, 1, 1, 1],
-                        backgroundColor: ['rgba(245, 158, 11, 0.6)','rgba(59, 130, 246, 0.6)','rgba(16, 185, 129, 0.6)','rgba(168, 85, 247, 0.6)'],
-                        borderColor: ['#f59e0b','#3b82f6','#10b981','#a855f7'],
+                        backgroundColor: ['rgba(93, 164, 0, 0.6)','rgba(59, 130, 246, 0.6)','rgba(16, 185, 129, 0.6)','rgba(168, 85, 247, 0.6)'],
+                        borderColor: ['#5da400','#3b82f6','#10b981','#a855f7'],
                         borderWidth: 2
                     }]
                 },
                 options: {
                     responsive: true, maintainAspectRatio: false,
                     plugins: {
-                        legend: { position: 'bottom', labels: { color: '#a1a1aa', boxWidth: 10, font: { size: 10 } } }
+                        legend: { position: 'bottom', labels: { color: '#84917f', boxWidth: 10, font: { size: 10 } } }
                     },
                     scales: {
-                        r: { grid: { color: '#27272a' }, ticks: { display: false }, angleLines: { color: '#27272a' } }
+                        r: { grid: { color: '#d8ded2' }, ticks: { display: false }, angleLines: { color: '#d8ded2' } }
                     }
                 }
             });
@@ -3613,7 +3613,7 @@ class AthleticsApp {
                         {
                             label: '1RM Estimado del día',
                             data: gymData.length ? gymData.map(d => d.rmEstimado) : [0],
-                            borderColor: 'rgba(245, 158, 11, 0.7)',
+                            borderColor: 'rgba(93, 164, 0, 0.7)',
                             borderDash: [5, 5],
                             borderWidth: 2, pointRadius: 0, fill: false, tension: 0.3
                         }
@@ -3623,7 +3623,7 @@ class AthleticsApp {
                     responsive: true, maintainAspectRatio: false,
                     interaction: { mode: 'index', intersect: false },
                     plugins: {
-                        legend: { display: true, labels: { color: '#a1a1aa', boxWidth: 12 } },
+                        legend: { display: true, labels: { color: '#84917f', boxWidth: 12 } },
                         tooltip: {
                             callbacks: {
                                 afterBody: function(context) {
@@ -3636,8 +3636,8 @@ class AthleticsApp {
                         }
                     },
                     scales: {
-                        x: { grid: { color: '#27272a', drawBorder: false } },
-                        y: { grid: { color: '#27272a', drawBorder: false }, title: { display: true, text: 'Kilos (kg)', color: '#71717a' } }
+                        x: { grid: { color: '#d8ded2', drawBorder: false } },
+                        y: { grid: { color: '#d8ded2', drawBorder: false }, title: { display: true, text: 'Kilos (kg)', color: '#4c5a50' } }
                     }
                 }
             });
@@ -3668,15 +3668,15 @@ class AthleticsApp {
                     datasets: [{
                         label: `Evolución (${testSeleccionado || 'Test'})`,
                         data: testFiltrados.length ? testFiltrados.map(t => t.resultado) : [0],
-                        borderColor: '#f59e0b', backgroundColor: 'rgba(245, 158, 11, 0.12)',
-                        borderWidth: 3, pointBackgroundColor: '#0b0b0c', pointBorderColor: '#f59e0b',
+                        borderColor: '#5da400', backgroundColor: 'rgba(93, 164, 0, 0.12)',
+                        borderWidth: 3, pointBackgroundColor: '#ffffff', pointBorderColor: '#5da400',
                         pointBorderWidth: 2, pointRadius: 5, fill: true, tension: 0.3
                     }]
                 },
                 options: {
                     responsive: true, maintainAspectRatio: false,
-                    plugins: { legend: { display: true, labels: { color: '#a1a1aa', boxWidth: 12 } } },
-                    scales: { x: { grid: { color: '#27272a', drawBorder: false } }, y: { grid: { color: '#27272a', drawBorder: false } } }
+                    plugins: { legend: { display: true, labels: { color: '#84917f', boxWidth: 12 } } },
+                    scales: { x: { grid: { color: '#d8ded2', drawBorder: false } }, y: { grid: { color: '#d8ded2', drawBorder: false } } }
                 }
             });
         }
@@ -3713,8 +3713,8 @@ class AthleticsApp {
                 },
                 options: {
                     responsive: true, maintainAspectRatio: false,
-                    plugins: { legend: { display: true, labels: { color: '#a1a1aa', boxWidth: 12 } } },
-                    scales: { x: { grid: { color: '#27272a', drawBorder: false } }, y: { grid: { color: '#27272a', drawBorder: false } } }
+                    plugins: { legend: { display: true, labels: { color: '#84917f', boxWidth: 12 } } },
+                    scales: { x: { grid: { color: '#d8ded2', drawBorder: false } }, y: { grid: { color: '#d8ded2', drawBorder: false } } }
                 }
             });
         }
