@@ -434,9 +434,9 @@ const RANK_TIERS = [
     {
         name: 'OLÍMPICO',
         tier: 'Olímpico',
-        color: '#fde047',
-        bg: 'linear-gradient(120deg, rgba(255,0,128,0.25), rgba(255,215,0,0.25), rgba(0,229,255,0.25), rgba(168,85,247,0.25))',
-        border: '#ff0080',
+        color: '#7a5c00',
+        bg: 'rgba(198,242,78,0.35)',
+        border: '#7a5c00',
         isOlympic: true
     }
 ];
@@ -520,6 +520,97 @@ function mergeCatalogue(stored) {
     return list;
 }
 
+// ---------- RONDA 4.1: helpers puros (sin DOM ni Firebase) ----------
+// Claves de localStorage por usuario (bug 2): el uid se añade al final;
+// la clave global sin sufijo solo se lee como legado de versiones viejas.
+function gymDraftKeyFor(uid) { return GYM_DRAFT_KEY + ':' + (uid || 'anon'); }
+function restTimerKeyFor(uid) { return REST_TIMER_KEY + ':' + (uid || 'anon'); }
+// Caducidad del borrador (bug 11): mas de 48 h se descarta.
+const DRAFT_MAX_AGE_MS = 48 * 60 * 60 * 1000;
+function isDraftExpired(savedAt, nowTs) {
+    if (!savedAt) return false;
+    return (nowTs || Date.now()) - savedAt > DRAFT_MAX_AGE_MS;
+}
+// Normaliza UNA serie de gym importada (bug 3): series que no son objetos
+// se descartan; el resto conserva kg/reps/tiempoSeg/type/done con defecto.
+function normalizeGymSeries(series) {
+    if (!Array.isArray(series)) return [];
+    return series.filter(s => s && typeof s === 'object').map(s => {
+        const out = { type: (s.type === 'warmup' || s.type === 'failure') ? s.type : 'normal', done: s.done === true };
+        if (s.tiempoSeg != null && parseFloat(s.tiempoSeg) > 0) out.tiempoSeg = Math.round(parseFloat(s.tiempoSeg));
+        if (s.kg != null && s.kg !== '') out.kg = parseFloat(s.kg) || 0;
+        if (s.reps != null && s.reps !== '') out.reps = parseInt(s.reps) || 0;
+        return out;
+    });
+}
+// Separa series mezcladas peso/tiempo (bug 3): nunca se pierde una serie en
+// silencio; el llamador crea una tarjeta por cada grupo no vacio.
+function splitMixedSeries(series) {
+    const peso = [], tiempo = [];
+    (series || []).forEach(s => { (isTimeSeries(s) ? tiempo : peso).push(s); });
+    return { peso, tiempo, mixed: peso.length > 0 && tiempo.length > 0 };
+}
+// Normaliza UNA sesion de gym importada (bug 3): ejercicios siempre array,
+// series siempre array. Un ejercicio con series mezcladas se divide en dos
+// entradas (misma disciplina, un tipo por entrada) para no perder series.
+function normalizeGymSession(ses) {
+    if (!ses || typeof ses !== 'object') return null;
+    const ejercicios = [];
+    (Array.isArray(ses.ejercicios) ? ses.ejercicios : []).forEach(ej => {
+        if (!ej || typeof ej !== 'object' || !ej.ejercicio) return;
+        const series = normalizeGymSeries(ej.series);
+        const { peso, tiempo, mixed } = splitMixedSeries(series);
+        if (!mixed) {
+            ejercicios.push({ ejercicio: String(ej.ejercicio), rest: ej.rest || '90', tipo: ej.tipo || (tiempo.length ? 'tiempo' : 'peso'), series });
+        } else {
+            if (peso.length) ejercicios.push({ ejercicio: String(ej.ejercicio), rest: ej.rest || '90', tipo: 'peso', series: peso });
+            if (tiempo.length) ejercicios.push({ ejercicio: String(ej.ejercicio), rest: ej.rest || '90', tipo: 'tiempo', series: tiempo });
+        }
+    });
+    return { ...ses, ejercicios };
+}
+// Resto de discos por lado que no cubre ningun disco exacto (bug 12).
+// Reproduce el reparto voraz de renderBarbellPlates con discos de 25 a 1,25.
+function calcPlatesRemainder(targetWeight, barWeight) {
+    const bar = parseFloat(barWeight) || 0;
+    if (!targetWeight || targetWeight <= bar) return { perSide: 0, remainder: 0, plates: [] };
+    let perSide = (targetWeight - bar) / 2;
+    const catalog = [25, 20, 15, 10, 5, 2.5, 1.25];
+    const plates = [];
+    for (const w of catalog) {
+        while (perSide >= w - 0.01) { plates.push(w); perSide -= w; }
+    }
+    return { perSide: Math.max(0, perSide), remainder: Math.max(0, perSide), plates };
+}
+function fmtRemainderKg(v) {
+    return String(Math.round(v * 100) / 100).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') || '0';
+}
+// Secciones que admite un backup parcial (Ronda 4.1).
+const BACKUP_SECTION_KEYS = ['especifico', 'gym', 'tests', 'competiciones'];
+// Fusion de un backup parcial sobre los datos actuales (Ronda 4.1): por id,
+// los registros del archivo sustituyen a los del mismo id y se anaden los
+// nuevos; el resto de secciones NO se toca. Devuelve conteos para el aviso.
+function mergeBackupSections(current, incoming) {
+    const merged = { ...current };
+    const counts = {};
+    BACKUP_SECTION_KEYS.forEach(k => {
+        if (!Array.isArray(incoming[k])) return;
+        // Los registros actuales sin id (legado) no entran en el Map:
+        // colisionarian en la clave undefined y se perderian entre si.
+        const noId = (Array.isArray(current[k]) ? current[k] : []).filter(x => x && typeof x === 'object' && !x.id);
+        const byId = new Map((Array.isArray(current[k]) ? current[k] : []).filter(x => x && typeof x === 'object' && x.id).map(x => [x.id, x]));
+        let added = 0, updated = 0;
+        incoming[k].forEach(x => {
+            if (!x || typeof x !== 'object') return;
+            if (byId.has(x.id)) updated++; else added++;
+            byId.set(x.id, x);
+        });
+        merged[k] = [...noId, ...Array.from(byId.values())];
+        counts[k] = { added, updated, total: incoming[k].length };
+    });
+    return { merged, counts };
+}
+
 // ==========================================
 // APLICACIÓN PRINCIPAL (TRACKER)
 // ==========================================
@@ -558,6 +649,22 @@ class AthleticsApp {
         this.filters = { especifico: '', gym: '', tests: '', competiciones: '', dashboard: '' };
         this.editing = { type: null, id: null };
         this._gymTopCache = null;
+        // RONDA 4.1 (bugs 1, 5, 7, 15): solo se guarda en la nube cuando la
+        // carga inicial termino bien; temporizador de ocultar la barra de
+        // descanso; 1RM manuales de esta sesion (editarRM); promesa en curso
+        // del Top Global; duracion original al editar un entreno (bug 4).
+        this._dataLoaded = false;
+        this._loadError = null;
+        this._restHideTimer = null;
+        this._gymTopPromise = null;
+        this._gymTopGen = 0;
+        this._pendingUserName = null;
+        this._manualRmBase = new Set();
+        this._editingGymDuration = null;
+        this._pickerTarget = null;
+        this._pickerNames = [];
+        // RONDA 4: sub-vista activa de Gimnasio (entrenar | rangos | historial | top).
+        this._gymView = 'entrenar';
         
         const today = new Date().toISOString().split('T')[0];
         ['esp-fecha', 'gym-fecha', 'test-gym-fecha', 'test-lanz-fecha', 'comp-fecha'].forEach(id => {
@@ -612,7 +719,16 @@ class AthleticsApp {
                 this.currentUser = user;
                 document.getElementById('auth-modal')?.classList.add('hidden');
                 await this.loadUserData();
-                
+                // RONDA 4.1 (sospecha 14): si el registro dejo un nombre
+                // pendiente y la carga no trajo ninguno, se aplica ahora.
+                if (this._pendingUserName && !(this.data.userName && this.data.userName.trim())) {
+                    this.data.userName = this._pendingUserName;
+                    this._pendingUserName = null;
+                    await this.saveToCloud();
+                } else {
+                    this._pendingUserName = null;
+                }
+
                 const displayName = this.data.userName && this.data.userName.trim() !== "" ? this.data.userName : user.email;
                 const emailDisp = document.getElementById('user-email-display');
                 if (emailDisp) emailDisp.textContent = displayName;
@@ -625,6 +741,8 @@ class AthleticsApp {
                 this.checkGymDraft();
             } else {
                 this.currentUser = null;
+                this._dataLoaded = false;
+                this._pendingDraft = null;
                 this.resetData();
                 document.getElementById('auth-modal')?.classList.remove('hidden');
             }
@@ -639,7 +757,15 @@ class AthleticsApp {
             if (window.isRegistering) {
                 try {
                     await createUserWithEmailAndPassword(auth, email, password);
-                    this.data.userName = usernameInput || email.split('@')[0];
+                    // RONDA 4.1 (sospecha 14): el nombre se guarda en una
+                    // variable pendiente ADEMAS de en this.data, porque
+                    // onAuthStateChanged/loadUserData puede pisar this.data
+                    // antes de que saveToCloud() escriba. Y como es una
+                    // cuenta recien creada (sin datos que perder), la carga
+                    // se marca como valida antes de guardar.
+                    this._pendingUserName = usernameInput || email.split('@')[0];
+                    this.data.userName = this._pendingUserName;
+                    this._dataLoaded = true;
                     await this.saveToCloud();
                 } catch(err) {
                     this.showAuthError("Error al registrar cuenta. Puede que el correo ya exista o la contraseña sea muy corta.");
@@ -652,6 +778,14 @@ class AthleticsApp {
                 }
             }
         });
+
+        // RONDA 4.1 (P1-11): al cambiar el modo oscuro del sistema los
+        // colores de las graficas se recalculan (renderCharts lee el tema).
+        if (window.matchMedia) {
+            const mq = window.matchMedia('(prefers-color-scheme: dark)');
+            if (mq && mq.addEventListener) mq.addEventListener('change', () => this.renderCharts());
+            else if (mq && mq.addListener) mq.addListener(() => this.renderCharts());
+        }
 
         // RONDA 2: al volver a primer plano el descanso y el reloj se
         // recalculan desde su hora de fin/inicio (no desde un contador).
@@ -677,6 +811,21 @@ class AthleticsApp {
     // ==========================================
     // CONTROL MANUAL DE INICIO / FIN DE ENTRENAMIENTO
     // ==========================================
+    // RONDA 4.1 (bug 2): claves de localStorage con el uid del usuario.
+    gymDraftKey() { return gymDraftKeyFor(this.currentUser?.uid); }
+    restTimerKey() { return restTimerKeyFor(this.currentUser?.uid); }
+
+    // Guarda el borrador del entreno en curso de forma sincrona (bug 6):
+    // se usa antes de vaciar el formulario al editar desde Historial.
+    saveDraftNow() {
+        if (this._draftSaveTimer) clearTimeout(this._draftSaveTimer);
+        const draft = this.collectGymDraft();
+        try {
+            if (draft) localStorage.setItem(this.gymDraftKey(), JSON.stringify(draft));
+            else localStorage.removeItem(this.gymDraftKey());
+        } catch (e) {}
+    }
+
     startGymWorkout() {
         sfx.init();
         sfx.playCheck();
@@ -700,6 +849,9 @@ class AthleticsApp {
         }
 
         document.getElementById('gym-draft-banner')?.classList.add('hidden');
+        // RONDA 4.1 (bug 9): empezar un entreno nuevo descarta el borrador
+        // viejo (si se queria continuar, ya se habria usado "Continuar").
+        this.clearGymDraft();
         this.startSessionClock();
         this.showToast("⏱️ ¡Entrenamiento iniciado! Cronómetro en marcha");
     }
@@ -753,8 +905,8 @@ class AthleticsApp {
         this._draftSaveTimer = setTimeout(() => {
             const draft = this.collectGymDraft();
             try {
-                if (draft) localStorage.setItem(GYM_DRAFT_KEY, JSON.stringify(draft));
-                else localStorage.removeItem(GYM_DRAFT_KEY);
+                if (draft) localStorage.setItem(this.gymDraftKey(), JSON.stringify(draft));
+                else localStorage.removeItem(this.gymDraftKey());
             } catch (e) {}
         }, 400);
     }
@@ -797,6 +949,7 @@ class AthleticsApp {
         } : null;
         return {
             v: 1, savedAt: Date.now(),
+            userId: this.currentUser?.uid || null,
             fecha: document.getElementById('gym-fecha')?.value || '',
             nombre, sessionStartTimestamp: this.sessionStartTimestamp,
             ejercicios, rest: restSnap
@@ -806,14 +959,23 @@ class AthleticsApp {
     clearGymDraft() {
         if (this._draftSaveTimer) clearTimeout(this._draftSaveTimer);
         this._pendingDraft = null;
-        try { localStorage.removeItem(GYM_DRAFT_KEY); } catch (e) {}
+        try { localStorage.removeItem(this.gymDraftKey()); localStorage.removeItem(GYM_DRAFT_KEY); } catch (e) {}
         document.getElementById('gym-draft-banner')?.classList.add('hidden');
     }
 
     checkGymDraft() {
         if (!this.currentUser) return;
         let draft = null;
-        try { draft = JSON.parse(localStorage.getItem(GYM_DRAFT_KEY) || 'null'); } catch (e) {}
+        try { draft = JSON.parse(localStorage.getItem(this.gymDraftKey()) || 'null'); } catch (e) {}
+        // Legado: borradores de versiones anteriores (clave global sin uid).
+        if (!draft) { try { draft = JSON.parse(localStorage.getItem(GYM_DRAFT_KEY) || 'null'); } catch (e) {} }
+        // RONDA 4.1 (bug 2): un borrador de otro usuario no se restaura.
+        if (draft && draft.userId && draft.userId !== this.currentUser.uid) draft = null;
+        // RONDA 4.1 (bug 11): el borrador caduca a las 48 h.
+        if (draft && isDraftExpired(draft.savedAt)) {
+            try { localStorage.removeItem(this.gymDraftKey()); localStorage.removeItem(GYM_DRAFT_KEY); } catch (e) {}
+            draft = null;
+        }
         // Nunca restaurar encima de una edicion: el borrador solo vale
         // para entrenos nuevos (collectGymDraft ya no lo crea editando).
         if (!draft || !Array.isArray(draft.ejercicios) || !draft.ejercicios.length) return;
@@ -828,7 +990,12 @@ class AthleticsApp {
 
     restoreGymDraft() {
         const draft = this._pendingDraft;
-        if (!draft) return;
+        // RONDA 4.1 (bug 2): el borrador debe ser del usuario actual.
+        if (!draft || (draft.userId && this.currentUser && draft.userId !== this.currentUser.uid)) return;
+        // RONDA 4: el banner vive por encima de las sub-pestanas, asi que
+        // "Continuar" debe llevar a la sub-vista Entrenar (PLAN-V4 §3.3).
+        this.switchTab('gimnasio');
+        this.switchGymView('entrenar');
         document.getElementById('gym-draft-banner')?.classList.add('hidden');
         this.isWorkoutActive = true;
         document.getElementById('gym-preworkout-launcher')?.classList.add('hidden');
@@ -974,6 +1141,35 @@ class AthleticsApp {
         };
     }
 
+    // RONDA 4.1 (bug 7): recalcula rmBase SOLO para los ejercicios dados,
+    // desde gym + tests actuales. Asi, al editar a la baja o borrar una
+    // sesion, el 1RM base puede bajar (antes solo subia). Los 1RM puestos
+    // a mano con editarRM() en esta sesion se conservan como suelo.
+    recomputeRmBaseFor(names) {
+        (names || []).forEach(ej => {
+            if (!ej) return;
+            let best = 0;
+            (this.data.gym || []).forEach(ses => (ses.ejercicios || []).forEach(e => {
+                if (e.ejercicio !== ej) return;
+                (e.series || []).forEach(s => {
+                    if (isTimeSeries(s)) return;
+                    const est = (parseFloat(s.kg) || 0) * (1 + 0.0333 * (parseInt(s.reps) || 0));
+                    if (est > best) best = est;
+                });
+            }));
+            (this.data.tests || []).forEach(t => {
+                if (t.tipo === 'gimnasio' && t.ejercicio === ej) {
+                    const v = parseFloat(t.resultado) || 0;
+                    if (v > best) best = v;
+                }
+            });
+            const manual = this._manualRmBase.has(ej) ? (this.data.rmBase[ej] || 0) : 0;
+            const next = Math.max(best, manual);
+            if (next > 0) this.data.rmBase[ej] = Math.round(next * 10) / 10;
+            else delete this.data.rmBase[ej];
+        });
+    }
+
     async updateBodyweight() {
         const input = document.getElementById('gym-bodyweight-input');
         const val = parseFloat(input.value);
@@ -1007,10 +1203,12 @@ class AthleticsApp {
                 if (muscleBuckets[rank.group]) muscleBuckets[rank.group].push(rank.index);
             }
 
+            // RONDA 4.1 (P0-4): el rango Olimpico es estatico (borde
+            // dorado, fondo suave, sin gradiente multicolor ni animacion).
             const cardOlympicClass = rank.isOlympic ? 'rank-olympic-chromatic' : '';
             const pillOlympicClass = rank.isOlympic ? 'rank-olympic-pill' : '';
             const barStyle = rank.isOlympic
-                ? `width: ${rank.progress}%; background: linear-gradient(90deg, #ff0080, #ffd700, #00e676, #00e5ff, #a855f7);`
+                ? `width: ${rank.progress}%; background-color: var(--gold);`
                 : `width: ${rank.progress}%; background-color: ${rank.color};`;
 
             const nextText = rank.index < 0
@@ -1043,7 +1241,7 @@ class AthleticsApp {
             const avgIdx = indices.length > 0 ? Math.round(indices.reduce((a, b) => a + b, 0) / indices.length) : -1;
             const tier = avgIdx >= 0 ? RANK_TIERS[avgIdx] : { name: 'Sin Datos', color: '#71717a', bg: 'rgba(39,39,42,0.5)', border: '#3f3f46' };
             const cardClass = tier.isOlympic ? 'rank-olympic-chromatic' : '';
-            const textClass = tier.isOlympic ? 'olympic-text-chromatic' : '';
+            const textClass = '';
             return `
                 <div class="bg-[#0e0e12] px-4 py-3 rounded-xl border flex items-center justify-between ${cardClass}" style="border-color: ${tier.border}">
                     <div>
@@ -1079,8 +1277,8 @@ class AthleticsApp {
 
             globalTitle.textContent = gTier.name;
             if (gTier.isOlympic) {
-                globalTitle.className = 'text-2xl sm:text-3xl font-black mt-0.5 olympic-text-chromatic';
-                globalTitle.style.color = '';
+                globalTitle.className = 'text-2xl sm:text-3xl font-black mt-0.5';
+                globalTitle.style.color = 'var(--gold)';
                 globalBadge.className = 'w-16 h-16 rounded-2xl border-2 flex flex-col items-center justify-center shadow-lg rank-olympic-chromatic';
                 globalBadge.innerHTML = `<i data-lucide="crown" class="w-8 h-8 text-white"></i>`;
             } else {
@@ -1107,11 +1305,12 @@ class AthleticsApp {
     // ==========================================
     persistRestTimer() {
         try {
-            if (!this.restEndTimestamp && !this.restPaused) { localStorage.removeItem(REST_TIMER_KEY); return; }
-            localStorage.setItem(REST_TIMER_KEY, JSON.stringify({
+            if (!this.restEndTimestamp && !this.restPaused) { localStorage.removeItem(this.restTimerKey()); return; }
+            localStorage.setItem(this.restTimerKey(), JSON.stringify({
                 endTs: this.restEndTimestamp, total: this.restTotal,
                 exercise: this.restExerciseName, paused: this.restPaused,
-                pausedRemaining: this.restPausedRemaining
+                pausedRemaining: this.restPausedRemaining,
+                userId: this.currentUser?.uid || null
             }));
         } catch (e) {}
     }
@@ -1131,8 +1330,14 @@ class AthleticsApp {
 
     restoreRestTimer() {
         let saved = null;
-        try { saved = JSON.parse(localStorage.getItem(REST_TIMER_KEY) || 'null'); } catch (e) {}
+        try { saved = JSON.parse(localStorage.getItem(this.restTimerKey()) || 'null'); } catch (e) {}
+        if (!saved) { try { saved = JSON.parse(localStorage.getItem(REST_TIMER_KEY) || 'null'); } catch (e) {} }
         if (!saved) return;
+        // RONDA 4.1 (bug 2): el descanso guardado debe ser del usuario actual.
+        if (saved.userId && this.currentUser && saved.userId !== this.currentUser.uid) {
+            try { localStorage.removeItem(this.restTimerKey()); } catch (e) {}
+            return;
+        }
         this.restTotal = saved.total || 90;
         this.restExerciseName = saved.exercise || 'Descanso';
         if (saved.paused) {
@@ -1157,7 +1362,10 @@ class AthleticsApp {
             this.startRestTick();
             this.requestWakeLock();
         } else {
-            try { localStorage.removeItem(REST_TIMER_KEY); } catch (e) {}
+            // RONDA 4.1 (bug 10): el descanso expiro con la app cerrada;
+            // no se borra en silencio: se avisa al usuario.
+            try { localStorage.removeItem(this.restTimerKey()); localStorage.removeItem(REST_TIMER_KEY); } catch (e) {}
+            if (saved.endTs) this.showToast('Tu descanso terminó mientras la app estaba cerrada', 'info');
         }
     }
 
@@ -1180,14 +1388,19 @@ class AthleticsApp {
         sfx.playTimerEnd();
         if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
         this.showToast(`⏰ ¡Descanso terminado! Siguiente serie de ${this.restExerciseName}`);
-        try { localStorage.removeItem(REST_TIMER_KEY); } catch (e) {}
+        try { localStorage.removeItem(this.restTimerKey()); } catch (e) {}
         this.releaseWakeLock();
-        setTimeout(() => this.stopRestTimer(), 2500);
+        // RONDA 4.1 (bug 5): se guarda el id del timeout que oculta la
+        // barra; si se inicia otro descanso antes, se cancela (antes el
+        // descanso nuevo se autodestruia a los 2,5 s).
+        if (this._restHideTimer) clearTimeout(this._restHideTimer);
+        this._restHideTimer = setTimeout(() => { this._restHideTimer = null; this.stopRestTimer(); }, 2500);
     }
 
     startRestTimer(seconds, exerciseName = 'Descanso') {
         const sec = parseInt(seconds) || 90;
         if (this.restInterval) clearInterval(this.restInterval);
+        if (this._restHideTimer) { clearTimeout(this._restHideTimer); this._restHideTimer = null; }
 
         this.restTotal = sec;
         this.restExerciseName = exerciseName || 'Descanso';
@@ -1222,17 +1435,23 @@ class AthleticsApp {
         const pct = this.restTotal > 0 ? Math.max(0, Math.min(100, (safeRem / this.restTotal) * 100)) : 0;
         progress.style.width = `${pct}%`;
 
+        // RONDA 4.1 (P1-11): colores por variables CSS, no clases
+        // text-red-400 / text-emerald-400 literales.
         if (safeRem <= 10 && safeRem > 0) {
-            display.className = 'text-3xl font-black text-red-400 tabular-nums leading-none mt-0.5 animate-pulse';
-            progress.className = 'h-full bg-red-500 transition-all duration-300';
+            display.className = 'rest-display rest-display-danger text-3xl font-black tabular-nums leading-none mt-0.5 animate-pulse';
+            progress.style.background = 'var(--danger)';
         } else if (safeRem === 0) {
             display.textContent = '¡LISTO!';
-            display.className = 'text-2xl font-black text-emerald-400 leading-none mt-0.5';
-            progress.className = 'h-full bg-emerald-500 transition-all duration-300';
+            display.className = 'rest-display rest-display-ok text-2xl font-black leading-none mt-0.5';
+            progress.style.background = 'var(--accent)';
         } else {
-            display.className = 'text-3xl font-black text-white tabular-nums leading-none mt-0.5';
-            progress.className = 'h-full bg-amber-500 transition-all duration-300';
+            display.className = 'rest-display rest-display-normal text-3xl font-black tabular-nums leading-none mt-0.5';
+            progress.style.background = 'var(--volt)';
         }
+        // RONDA 4.1 (P0-1): con la barra visible el main gana espacio
+        // abajo para que no tape el boton final del formulario.
+        const barEl = document.getElementById('rest-timer-bar');
+        if (barEl) document.body.classList.toggle('tiene-descanso', !barEl.classList.contains('hidden'));
 
         if (pauseBtn) {
             pauseBtn.innerHTML = `<i data-lucide="${this.restPaused ? 'play' : 'pause'}" class="w-4 h-4"></i>`;
@@ -1284,12 +1503,14 @@ class AthleticsApp {
     stopRestTimer() {
         if (this.restInterval) clearInterval(this.restInterval);
         this.restInterval = null;
+        if (this._restHideTimer) { clearTimeout(this._restHideTimer); this._restHideTimer = null; }
         this.restEndTimestamp = null;
         this.restPaused = false;
         this.restPausedRemaining = 0;
         this.releaseWakeLock();
-        try { localStorage.removeItem(REST_TIMER_KEY); } catch (e) {}
+        try { localStorage.removeItem(this.restTimerKey()); } catch (e) {}
         document.getElementById('rest-timer-bar')?.classList.add('hidden');
+        document.body.classList.remove('tiene-descanso');
     }
 
     // ==========================================
@@ -1371,6 +1592,10 @@ class AthleticsApp {
             if (sel.options.length) sel.value = sel.options[0].value;
         }
         if (sel.value !== prev) this.onGymExerciseChange(sel);
+        else {
+            const label = card?.querySelector('.gym-ej-picker-label');
+            if (label) label.textContent = sel.value;
+        }
     }
 
     onTestExerciseSearch(query) {
@@ -1478,6 +1703,18 @@ class AthleticsApp {
         const container = document.getElementById('gym-ejercicios-container');
         if (!container) return;
 
+        // RONDA 4.1 (bug 3): si las series mezclan peso y tiempo, se crean
+        // DOS tarjetas (una por tipo) en vez de perder series en silencio.
+        if (presetSeries && presetSeries.length > 1) {
+            const { peso, tiempo, mixed } = splitMixedSeries(presetSeries);
+            if (mixed) {
+                this.showToast('Ese ejercicio mezclaba series de peso y de tiempo: se han separado en dos tarjetas.', 'info');
+                if (peso.length) this.agregarEjercicioGym(presetExercise, peso, presetRest, 'peso');
+                if (tiempo.length) this.agregarEjercicioGym(presetExercise, tiempo, presetRest, 'tiempo');
+                return;
+            }
+        }
+
         const defaultRest = presetRest || document.getElementById('gym-default-rest')?.value || '90';
         const selectedEj = presetExercise && this.data.ejerciciosCatalogo.includes(presetExercise)
             ? presetExercise
@@ -1526,9 +1763,13 @@ class AthleticsApp {
                 <div class="flex flex-wrap items-center gap-2 flex-1">
                     <div class="flex items-center gap-1.5 flex-1 min-w-[220px]">
                         <input type="search" class="gym-ej-search w-full sm:w-64 px-3 py-2.5 text-sm" placeholder="Buscar ejercicio…" aria-label="Buscar ejercicio" oninput="app.onGymExerciseSearch(this)">
-                        <select onchange="app.onGymExerciseChange(this)" class="gym-ej-nombre flex-1 px-3 py-1.5 text-sm font-black border border-zinc-700 rounded-lg bg-[#0b0b0c] text-white">
+                        <select onchange="app.onGymExerciseChange(this)" class="gym-ej-nombre hidden" aria-hidden="true" tabindex="-1">
                         ${optionsHTML}
                     </select>
+                        <button type="button" onclick="app.openExercisePicker(this.closest('.gym-ex-card'))" class="gym-ej-picker-btn flex-1 min-h-[44px] px-3 py-1.5 text-sm font-black border border-zinc-700 rounded-lg bg-[#0b0b0c] text-white flex items-center justify-between gap-2" aria-label="Elegir ejercicio">
+                            <span class="gym-ej-picker-label truncate">${selectedEj}</span>
+                            <i data-lucide="chevron-down" class="w-4 h-4 shrink-0"></i>
+                        </button>
                     </div>
                     <span class="gym-ex-rank-pill text-[10px] font-black px-2.5 py-1 rounded-md uppercase"></span>
                     <div class="flex items-center gap-1" role="group" aria-label="Tipo de ejercicio">
@@ -1540,7 +1781,7 @@ class AthleticsApp {
                 <div class="flex items-center gap-2">
                     <div class="flex items-center gap-1 bg-[#0b0b0c] px-2 py-1 rounded-lg border border-zinc-800" title="Tiempo de descanso tras cada serie">
                         <i data-lucide="timer" class="w-3.5 h-3.5 text-amber-400"></i>
-                        <select class="gym-ex-rest bg-transparent text-xs font-bold text-amber-400 focus:outline-none">
+                        <select class="gym-ex-rest bg-transparent text-xs font-bold text-amber-400">
                             <option value="45" ${defaultRest == '45' ? 'selected' : ''}>45s</option>
                             <option value="60" ${defaultRest == '60' ? 'selected' : ''}>60s</option>
                             <option value="90" ${defaultRest == '90' ? 'selected' : ''}>90s</option>
@@ -1578,15 +1819,17 @@ class AthleticsApp {
 
     buildSerieRowHTML(num, kg = '', reps = '', prevLabel = '--', prevKg = '', prevReps = '', mode = 'peso', tiempoSeg = 0, done = false, setType = 'normal') {
         const numLabel = setType === 'warmup' ? 'W' : (setType === 'failure' ? 'F' : String(num));
+        // RONDA 4.1 (P0-5): W en voltio con texto tinta, F en --danger
+        // con fondo suave (antes azul/rojo literales de Tailwind).
         const numClass = setType === 'warmup'
-            ? 'serie-num w-6 h-6 rounded text-xs font-black text-sky-400 bg-sky-950/60 border border-sky-700/50 transition'
+            ? 'serie-num serie-num-w w-6 h-6 rounded text-xs font-black transition'
             : (setType === 'failure'
-                ? 'serie-num w-6 h-6 rounded text-xs font-black text-red-400 bg-red-950/60 border border-red-700/50 transition'
+                ? 'serie-num serie-num-f w-6 h-6 rounded text-xs font-black transition'
                 : 'serie-num w-6 h-6 rounded text-xs font-black text-zinc-300 bg-zinc-800/80 hover:bg-zinc-700 transition');
         const doneClass = done ? ' serie-completed' : '';
         const checkClass = done
-            ? 'btn-serie-check w-9 h-8 rounded-lg bg-emerald-500 text-black font-black flex items-center justify-center transition shadow-md shadow-emerald-500/20'
-            : 'btn-serie-check w-9 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-400 border border-zinc-700 flex items-center justify-center transition';
+            ? 'btn-icono btn-serie-check w-9 h-8 rounded-lg bg-emerald-500 text-black font-black flex items-center justify-center transition shadow-md shadow-emerald-500/20'
+            : 'btn-icono btn-serie-check w-9 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-400 border border-zinc-700 flex items-center justify-center transition';
         if (mode === 'tiempo') {
             const sec = Math.max(0, Math.round(tiempoSeg || 0));
             return `
@@ -1601,7 +1844,7 @@ class AthleticsApp {
                 </div>
                 <div class="col-span-4 flex items-center justify-center gap-2">
                     <span class="serie-time-display text-lg font-black text-white tabular-nums">${fmtMMSS(sec)}</span>
-                    <button type="button" onclick="app.toggleSetTimer(this)" class="btn-set-timer w-9 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-400 border border-zinc-700 flex items-center justify-center transition" title="Iniciar / pausar cronómetro">
+                    <button type="button" onclick="app.toggleSetTimer(this)" class="btn-icono btn-set-timer w-9 h-8 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-amber-400 border border-zinc-700 flex items-center justify-center transition" title="Iniciar / pausar cronómetro">
                         <i data-lucide="play" class="w-4 h-4"></i>
                     </button>
                 </div>
@@ -1609,7 +1852,7 @@ class AthleticsApp {
                     <button type="button" onclick="app.toggleSerieComplete(this)" class="${checkClass}" title="Marcar serie hecha e iniciar descanso">
                         <i data-lucide="check" class="w-4 h-4"></i>
                     </button>
-                    <button type="button" onclick="app.removeSerieRow(this)" class="text-xs text-zinc-600 hover:text-red-400 px-1">✕</button>
+                    <button type="button" onclick="app.removeSerieRow(this)" class="btn-icono text-xs text-zinc-600 hover:text-red-400 px-1" aria-label="Quitar serie">✕</button>
                 </div>
             </div>
         `;
@@ -1635,7 +1878,7 @@ class AthleticsApp {
                     <button type="button" onclick="app.toggleSerieComplete(this)" class="${checkClass}" title="Marcar serie hecha e iniciar descanso">
                         <i data-lucide="check" class="w-4 h-4"></i>
                     </button>
-                    <button type="button" onclick="app.removeSerieRow(this)" class="text-xs text-zinc-600 hover:text-red-400 px-1">✕</button>
+                    <button type="button" onclick="app.removeSerieRow(this)" class="btn-icono text-xs text-zinc-600 hover:text-red-400 px-1" aria-label="Quitar serie">✕</button>
                 </div>
             </div>
         `;
@@ -1649,11 +1892,11 @@ class AthleticsApp {
         if (current === 'normal') {
             row.dataset.settype = 'warmup';
             btn.textContent = 'W';
-            btn.className = 'serie-num w-6 h-6 rounded text-xs font-black text-sky-400 bg-sky-950/60 border border-sky-700/50 transition';
+            btn.className = 'serie-num serie-num-w w-6 h-6 rounded text-xs font-black transition';
         } else if (current === 'warmup') {
             row.dataset.settype = 'failure';
             btn.textContent = 'F';
-            btn.className = 'serie-num w-6 h-6 rounded text-xs font-black text-red-400 bg-red-950/60 border border-red-700/50 transition';
+            btn.className = 'serie-num serie-num-f w-6 h-6 rounded text-xs font-black transition';
         } else {
             row.dataset.settype = 'normal';
             btn.textContent = num;
@@ -1667,6 +1910,9 @@ class AthleticsApp {
     onGymExerciseChange(selectEl) {
         const card = selectEl.closest('.gym-ex-card');
         const ejName = selectEl.value;
+        // RONDA 4.1 (picker): el boton visible muestra el ejercicio elegido.
+        const label = card?.querySelector('.gym-ej-picker-label');
+        if (label) label.textContent = ejName;
         this.updateCardRank(card);
 
         const prevSeries = this.getPreviousSetsForExercise(ejName);
@@ -2015,7 +2261,19 @@ class AthleticsApp {
     // ==========================================
     // TOP GLOBAL DE GIMNASIO (PESO + REPS)
     // ==========================================
-    async renderGymTopGlobal() {
+    // RONDA 4.1 (sospecha 15): dos llamadas solapadas compartian la misma
+    // descarga y se pisaban al pintar. Se memoiza la promesa en curso y
+    // cada llamada lleva una generacion: si llega otra mas nueva, la vieja
+    // ya no reescribe el tbody.
+    renderGymTopGlobal() {
+        if (this._gymTopPromise) return this._gymTopPromise;
+        this._gymTopPromise = this._renderGymTopGlobalInner()
+            .finally(() => { this._gymTopPromise = null; });
+        return this._gymTopPromise;
+    }
+
+    async _renderGymTopGlobalInner() {
+        const gen = ++this._gymTopGen;
         const selectEl = document.getElementById('gym-top-exercise-select');
         const sortEl = document.getElementById('gym-top-sort-select');
         const tbody = document.getElementById('gym-top-table-body');
@@ -2044,6 +2302,7 @@ class AthleticsApp {
                 });
                 this._gymTopCache = { at: Date.now(), docs: usersDocs, exercises: Array.from(allExercises) };
             }
+            if (gen !== this._gymTopGen) return; // llego otra llamada mas nueva
 
             const sortedExList = Array.from(allExercises);
             selectEl.innerHTML = exerciseOptionsHTML(sortedExList, prevSelection, '', this._customGroups);
@@ -2242,13 +2501,16 @@ class AthleticsApp {
                 perSide -= p.w;
             }
         }
+        // RONDA 4.1 (bug 12): el resto por lado que no cubre ningun disco
+        // ya no se ignora: se avisa en el texto.
+        const remainderTxt = perSide >= 0.05 ? ` + ${fmtRemainderKg(perSide)} kg/lado sin disco exacto` : '';
 
         if (chosenPlates.length === 0) {
-            textEl.textContent = `Barra (${barWeight} kg) + microcarga (< 1.25 kg/lado)`;
+            textEl.textContent = `Barra (${barWeight} kg) + microcarga (< 1.25 kg/lado)${remainderTxt}`;
         } else {
             const counts = {};
             chosenPlates.forEach(p => { counts[p.label] = (counts[p.label] || 0) + 1; });
-            textEl.textContent = Object.entries(counts).map(([lbl, cnt]) => `${cnt}×${lbl}kg`).join(' + ');
+            textEl.textContent = Object.entries(counts).map(([lbl, cnt]) => `${cnt}×${lbl}kg`).join(' + ') + remainderTxt;
         }
 
         const platesHTML = chosenPlates.map(p => `
@@ -2346,15 +2608,18 @@ class AthleticsApp {
         }
     }
 
+    // RONDA 4.1 (P1-9): icono por tipo, role="status", duracion 4 s.
     showToast(message, type = '') {
         const container = document.getElementById('toast-container');
         if (!container) return;
         const toast = document.createElement('div');
         toast.className = 'toast' + (type === 'success' ? ' toast-success' : type === 'error' ? ' toast-error' : type === 'info' ? ' toast-info' : '');
-        toast.innerHTML = `<div class="flex items-center gap-2"><i data-lucide="check-circle" class="w-4 h-4 text-emerald-400"></i><span>${message}</span></div>`;
+        toast.setAttribute('role', 'status');
+        const icon = type === 'error' ? 'alert-triangle' : type === 'info' ? 'info' : 'check-circle';
+        toast.innerHTML = `<div class="flex items-center gap-2"><i data-lucide="${icon}" class="w-4 h-4 shrink-0"></i><span>${message}</span></div>`;
         container.appendChild(toast);
         safeCreateIcons();
-        setTimeout(() => { if(toast.parentElement) toast.remove(); }, 3500);
+        setTimeout(() => { if(toast.parentElement) toast.remove(); }, 4000);
     }
 
     showAuthError(msg) {
@@ -2365,31 +2630,77 @@ class AthleticsApp {
         }
     }
 
-    logout() { signOut(auth); }
+    // RONDA 4.1 (bug 2): al cerrar sesion se limpia el borrador y se
+    // paran descanso y reloj de sesion, para que el siguiente usuario no
+    // herede el entreno ni el temporizador del anterior.
+    logout() {
+        try { this.clearGymDraft(); } catch (e) {}
+        this.stopRestTimer();
+        this.stopSessionClock();
+        this.isWorkoutActive = false;
+        this._pendingDraft = null;
+        this._dataLoaded = false;
+        document.body.classList.remove('tiene-descanso');
+        signOut(auth);
+    }
 
     switchTab(tabId) {
         document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
         document.getElementById(`tab-${tabId}`)?.classList.remove('hidden');
 
+        // RONDA 4: solo se alterna la clase 'active'; nunca se reescribe
+        // className (antes borraba clases extra, p. ej. el ambar de Arcade
+        // o el azul de Ranking). Ver PLAN-V4 §6.2 riesgo 1.
         document.querySelectorAll('.tab-btn').forEach(btn => {
-            if(btn.dataset.target === tabId) btn.className = "tab-btn active px-5 py-2.5 rounded-lg text-sm transition whitespace-nowrap flex items-center gap-2";
-            else btn.className = "tab-btn px-5 py-2.5 rounded-lg text-sm transition whitespace-nowrap flex items-center gap-2";
+            const active = btn.dataset.target === tabId;
+            btn.classList.toggle('active', active);
+            if (active) btn.setAttribute('aria-current', 'page');
+            else btn.removeAttribute('aria-current');
         });
 
         // MEJORA-V2: la navegacion inferior movil refleja la pestaña activa.
-        document.querySelectorAll('.bottom-nav-btn').forEach(btn => {
+        // RONDA 4.1 (P0-3): tambien la hoja "Mas" y aria-current en ambas.
+        document.querySelectorAll('.bottom-nav-btn, .more-nav-btn').forEach(btn => {
             const active = btn.dataset.target === tabId;
-            btn.classList.toggle('text-amber-400', active);
-            btn.classList.toggle('text-zinc-400', !active);
+            btn.classList.toggle('active', active);
+            if (active) btn.setAttribute('aria-current', 'page');
+            else btn.removeAttribute('aria-current');
         });
-        
+
         setTimeout(() => this.renderCharts(), 50);
-        if(tabId === 'gimnasio') {
-            this.actualizarCalculadoraSlider();
-            this.renderOlympicRanks();
-            this.renderGymTopGlobal();
-        }
+        if(tabId === 'gimnasio') this.switchGymView(this._gymView || 'entrenar');
         if(tabId === 'ranking') this.updateRankingDropdown();
+        if(tabId === 'copia') this.renderBackupCounts();
+    }
+
+    // RONDA 4.1 (P0-3): hoja "Mas" de la barra inferior (5 + Mas):
+    // Arcade, Ranking y Copia no caben en 5 botones y viven aqui.
+    openMoreSheet() {
+        document.getElementById('more-sheet')?.classList.remove('hidden');
+    }
+    closeMoreSheet() {
+        document.getElementById('more-sheet')?.classList.add('hidden');
+    }
+
+    // RONDA 4: sub-vistas de Gimnasio (Entrenar / Rangos / Historial / Top).
+    // Las demas siguen en el DOM (ocultas con 'hidden'), asi renderAll()
+    // no se rompe. Al mostrar una vista se refresca lo que le pertenece y
+    // se repintan las graficas: un canvas en una sub-vista oculta no se
+    // pinta hasta que se muestra (PLAN-V4 §6.2 riesgo 3).
+    switchGymView(view) {
+        this._gymView = view;
+        document.querySelectorAll('.gym-subtab').forEach(btn => {
+            const active = btn.dataset.gymView === view;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        ['entrenar', 'rangos', 'historial', 'top'].forEach(v => {
+            document.getElementById(`gym-view-${v}`)?.classList.toggle('hidden', v !== view);
+        });
+        if (view === 'entrenar') this.actualizarCalculadoraSlider();
+        if (view === 'rangos') this.renderOlympicRanks();
+        if (view === 'top') this.renderGymTopGlobal();
+        this.renderCharts();
     }
 
     setTestType(type) {
@@ -2397,35 +2708,119 @@ class AthleticsApp {
         if(type === 'gimnasio') {
             document.getElementById('form-test-gym')?.classList.remove('hidden');
             document.getElementById('form-test-lanz')?.classList.add('hidden');
-            document.getElementById('btn-tipo-gym').className = "px-5 py-1.5 rounded-md text-xs font-bold transition bg-amber-500 text-black";
-            document.getElementById('btn-tipo-lanz').className = "px-5 py-1.5 rounded-md text-xs font-bold transition text-zinc-400 hover:text-white";
+            document.getElementById('btn-tipo-gym').className = "px-5 py-1.5 min-h-[44px] rounded-md text-xs font-bold transition bg-amber-500 text-black";
+            document.getElementById('btn-tipo-lanz').className = "px-5 py-1.5 min-h-[44px] rounded-md text-xs font-bold transition text-zinc-400 hover:text-white";
         } else {
             document.getElementById('form-test-gym')?.classList.add('hidden');
             document.getElementById('form-test-lanz')?.classList.remove('hidden');
-            document.getElementById('btn-tipo-gym').className = "px-5 py-1.5 rounded-md text-xs font-bold transition text-zinc-400 hover:text-white";
-            document.getElementById('btn-tipo-lanz').className = "px-5 py-1.5 rounded-md text-xs font-bold transition bg-amber-500 text-black";
+            document.getElementById('btn-tipo-gym').className = "px-5 py-1.5 min-h-[44px] rounded-md text-xs font-bold transition text-zinc-400 hover:text-white";
+            document.getElementById('btn-tipo-lanz').className = "px-5 py-1.5 min-h-[44px] rounded-md text-xs font-bold transition bg-amber-500 text-black";
         }
     }
 
-    async crearNuevoEjercicio() {
-        const nombre = prompt("Nombre del nuevo ejercicio de fuerza:");
-        if (nombre && nombre.trim() !== '') {
-            const limpio = nombre.trim();
-            if (!this.data.ejerciciosCatalogo.includes(limpio)) {
-                const grupo = prompt(`¿En qué grupo lo ponemos?\n${GROUP_ORDER.map((g, i) => `${i + 1}. ${g}`).join('\n')}\n(Escribe el número o déjalo vacío para "Full Body / Otros")`);
-                const gi = parseInt(grupo || '', 10);
-                if (!isNaN(gi) && GROUP_ORDER[gi - 1]) {
-                    this._customGroups[limpio] = GROUP_ORDER[gi - 1];
-                    try { localStorage.setItem(EXERCISE_GROUPS_KEY, JSON.stringify(this._customGroups)); } catch (e) {}
-                }
-                this.data.ejerciciosCatalogo.push(limpio);
-                await this.saveToCloud();
-                this.renderAll();
-                this.showToast(`Ejercicio "${limpio}" añadido`);
-            } else {
-                alert("Ese ejercicio ya existe.");
+    // RONDA 4.1 (P1-8): crear ejercicio con modal (formulario con select
+    // de grupo muscular y botones de 48 px) en vez de prompt() nativos.
+    // PENDIENTE en esta ronda: editar 1RM, cambiar nombre y confirmar
+    // eliminar/restaurar siguen con prompt()/confirm() (ver MEJORA-V2.md).
+    openNewExerciseModal() {
+        this.closeExercisePicker();
+        const modal = document.getElementById('new-exercise-modal');
+        if (!modal) return;
+        const nameEl = document.getElementById('new-exercise-name');
+        if (nameEl) nameEl.value = '';
+        modal.classList.remove('hidden');
+        setTimeout(() => nameEl?.focus(), 50);
+    }
+    closeNewExerciseModal() {
+        document.getElementById('new-exercise-modal')?.classList.add('hidden');
+    }
+    async submitNewExercise() {
+        const nameEl = document.getElementById('new-exercise-name');
+        const groupEl = document.getElementById('new-exercise-group');
+        const limpio = (nameEl?.value || '').trim();
+        if (!limpio) { this.showToast('Escribe el nombre del ejercicio.', 'error'); return; }
+        if (this.data.ejerciciosCatalogo.includes(limpio)) {
+            this.showToast('Ese ejercicio ya existe.', 'error');
+            return;
+        }
+        const grupo = groupEl?.value || '';
+        if (grupo && GROUP_ORDER.includes(grupo)) {
+            this._customGroups[limpio] = grupo;
+            try { localStorage.setItem(EXERCISE_GROUPS_KEY, JSON.stringify(this._customGroups)); } catch (e) {}
+        }
+        this.data.ejerciciosCatalogo.push(limpio);
+        await this.saveToCloud();
+        this.closeNewExerciseModal();
+        this.renderAll();
+        this.showToast(`Ejercicio "${limpio}" añadido`, 'success');
+    }
+    crearNuevoEjercicio() { this.openNewExerciseModal(); }
+
+    // RONDA 4.1: picker de ejercicios en hoja inferior (bottom-sheet).
+    // Escribe en el MISMO estado que el <select> (oculto): cambia su valor
+    // y llama a onGymExerciseChange(), asi rangos, series previas, PRs y
+    // guardado funcionan igual. En test-gym escribe en su <select>.
+    openExercisePicker(target) {
+        let kind = 'card', card = null, selectId = null;
+        if (typeof target === 'string') { kind = 'select'; selectId = target; }
+        else if (target && target.classList && target.classList.contains('gym-ex-card')) { card = target; }
+        else if (target && target.closest) { card = target.closest('.gym-ex-card'); }
+        if (kind === 'card' && !card) return;
+        this._pickerTarget = { kind, card, selectId };
+        const sheet = document.getElementById('exercise-picker-sheet');
+        if (!sheet) return;
+        const search = document.getElementById('exercise-picker-search');
+        if (search) search.value = '';
+        this.renderExercisePickerList('');
+        sheet.classList.remove('hidden');
+        setTimeout(() => search?.focus(), 50);
+    }
+    closeExercisePicker() {
+        document.getElementById('exercise-picker-sheet')?.classList.add('hidden');
+        this._pickerTarget = null;
+    }
+    renderExercisePickerList(query = '') {
+        const listEl = document.getElementById('exercise-picker-list');
+        if (!listEl) return;
+        const names = filterExercises(this.data.ejerciciosCatalogo, query);
+        this._pickerNames = names;
+        const groups = groupExercises(names, this._customGroups);
+        if (!names.length) {
+            listEl.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', 'Limpiar búsqueda', "document.getElementById('exercise-picker-search').value=''; app.renderExercisePickerList('')", 'search-x', 'Sin resultados');
+            safeCreateIcons();
+            return;
+        }
+        listEl.innerHTML = groups.map(({ group, items }) => `
+            <p class="picker-group-title">${escapeHtml(group)}</p>
+            ${items.map(name => {
+                const idx = names.indexOf(name);
+                return `<button type="button" class="picker-row" onclick="app.pickExercise(${idx})">
+                    <span class="picker-row-name">${escapeHtml(name)}</span>
+                    <span class="picker-row-plus" aria-hidden="true">+</span>
+                </button>`;
+            }).join('')}
+        `).join('');
+    }
+    pickExercise(idx) {
+        const name = this._pickerNames[idx];
+        const target = this._pickerTarget;
+        if (!name || !target) return;
+        if (target.kind === 'card' && target.card) {
+            const sel = target.card.querySelector('.gym-ej-nombre');
+            if (sel) {
+                if (!this.data.ejerciciosCatalogo.includes(name)) this.data.ejerciciosCatalogo.push(name);
+                sel.innerHTML = exerciseOptionsHTML(this.data.ejerciciosCatalogo, name, '', this._customGroups);
+                sel.value = name;
+                this.onGymExerciseChange(sel);
+            }
+        } else if (target.kind === 'select' && target.selectId) {
+            const sel = document.getElementById(target.selectId);
+            if (sel) {
+                sel.innerHTML = exerciseOptionsHTML(this.data.ejerciciosCatalogo, name, '', this._customGroups);
+                sel.value = name;
             }
         }
+        this.closeExercisePicker();
     }
 
     renderCatalogoDropdowns() {
@@ -2480,6 +2875,24 @@ class AthleticsApp {
     }
 
 
+    // RONDA 4.1 (P1-10): si un grafico no tiene datos, no se crea el
+    // chart: se muestra un estado vacio y se oculta el canvas (se
+    // restaura al volver a haber datos).
+    setChartEmpty(canvas, show, msg) {
+        if (!canvas) return;
+        const wrap = canvas.parentElement;
+        if (!wrap) return;
+        let div = wrap.querySelector(':scope > .chart-empty-state');
+        if (show) {
+            canvas.style.display = 'none';
+            if (!div) { div = document.createElement('div'); div.className = 'chart-empty-state'; wrap.appendChild(div); }
+            div.innerHTML = this.emptyStateHTML(msg, null, null, 'bar-chart-3', 'Sin datos todavía');
+        } else {
+            canvas.style.display = '';
+            if (div) div.remove();
+        }
+    }
+
     // ==========================================
     // MEJORA-V2: filtros, edicion, copia de seguridad y resumen semanal.
     // Todo esto es solo memoria/render: no añade campos a Firestore.
@@ -2503,10 +2916,15 @@ class AthleticsApp {
         }));
     }
 
-    emptyStateHTML(text, ctaLabel, ctaOnclick) {
+    // RONDA 4.1 (P1-10): icono Lucide 32px, titulo + texto + CTA.
+    emptyStateHTML(text, ctaLabel, ctaOnclick, icon = 'inbox', title = 'Nada por aquí aún') {
         return `<div class="text-center py-8 px-4">
-            <p class="text-sm text-zinc-400">${escapeHtml(text)}</p>
-            ${ctaLabel && ctaOnclick ? `<button type="button" onclick="${ctaOnclick}" class="mt-3 px-4 py-2 bg-amber-500 hover:bg-amber-400 text-black text-xs font-black rounded-lg transition">${escapeHtml(ctaLabel)}</button>` : ''}
+            <div class="w-12 h-12 mx-auto mb-3 rounded-2xl bg-[var(--surface-2)] border border-[var(--line)] flex items-center justify-center text-[var(--ink-3)]">
+                <i data-lucide="${icon}" class="w-8 h-8"></i>
+            </div>
+            <p class="text-sm font-bold">${escapeHtml(title)}</p>
+            <p class="text-sm text-zinc-400 mt-1">${escapeHtml(text)}</p>
+            ${ctaLabel && ctaOnclick ? `<button type="button" onclick="${ctaOnclick}" class="mt-4 px-4 py-2.5 min-h-[48px] bg-amber-500 hover:bg-amber-400 text-black text-xs font-black rounded-lg transition">${escapeHtml(ctaLabel)}</button>` : ''}
         </div>`;
     }
 
@@ -2549,17 +2967,38 @@ class AthleticsApp {
         const tst = countIn(this.data.tests, weekStart, tomorrow);
         const cmp = countIn(this.data.competiciones, weekStart, tomorrow);
         const total = g + esp + tst + cmp;
+        // RONDA 4.1 (donut semanal): lo que mide es % de DIAS ACTIVOS de
+        // la semana (maximo 7: la semana misma, sin objetivo inventado).
+        // Se reutilizan los datos de este resumen, sin campos nuevos.
+        const daysActive = activeDays(weekStart, tomorrow);
+        const donutPct = Math.round((daysActive / 7) * 100);
+        const donutC = 2 * Math.PI * 54;
+        const donutLen = (donutPct / 100) * donutC;
         const prev = countIn(this.data.gym, prevStart, weekStart) + countIn(this.data.especifico, prevStart, weekStart)
             + countIn(this.data.tests, prevStart, weekStart) + countIn(this.data.competiciones, prevStart, weekStart);
         const diff = total - prev;
         const diffTxt = diff > 0 ? `▲ ${diff} más que la semana anterior` : diff < 0 ? `▼ ${Math.abs(diff)} menos que la semana anterior` : 'Igual que la semana anterior';
         const vol = gymVol(this.data.gym, weekStart, tomorrow);
         el.innerHTML = `
+            <div class="flex items-center gap-4 mb-4">
+                <div class="weekly-donut shrink-0" role="img" aria-label="Días activos esta semana: ${daysActive} de 7 (${donutPct} %)">
+                    <svg width="132" height="132" viewBox="0 0 132 132">
+                        <circle cx="66" cy="66" r="54" fill="none" stroke="var(--line)" stroke-width="12" />
+                        <circle cx="66" cy="66" r="54" fill="none" stroke="var(--accent)" stroke-width="12" stroke-linecap="round"
+                            stroke-dasharray="${donutLen} ${donutC}" transform="rotate(-90 66 66)" />
+                    </svg>
+                    <div class="weekly-donut-center"><span class="weekly-donut-num">${daysActive}/7</span><span class="weekly-donut-lbl">días activos</span></div>
+                </div>
+                <div>
+                    <p class="text-sm font-bold">Objetivo semanal: días activos</p>
+                    <p class="text-xs text-zinc-400 mt-1">Has entrenado ${daysActive} de los 7 días de esta semana (${donutPct} %). El círculo mide días con al menos una sesión (gimnasio, específico, test o competición); el máximo es la semana misma, no hay un objetivo inventado.</p>
+                </div>
+            </div>
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
                 <div class="bg-[#0e0e12] p-3 rounded-xl border border-zinc-800"><span class="block text-[10px] uppercase font-bold text-zinc-500">Sesiones</span><span class="text-2xl font-black text-white">${total}</span><span class="block text-[10px] text-zinc-500">${diffTxt}</span></div>
                 <div class="bg-[#0e0e12] p-3 rounded-xl border border-zinc-800"><span class="block text-[10px] uppercase font-bold text-zinc-500">Gym / Específico</span><span class="text-2xl font-black text-emerald-400">${g} / ${esp}</span><span class="block text-[10px] text-zinc-500">Tests ${tst} · Comp. ${cmp}</span></div>
                 <div class="bg-[#0e0e12] p-3 rounded-xl border border-zinc-800"><span class="block text-[10px] uppercase font-bold text-zinc-500">Volumen gym</span><span class="text-2xl font-black text-amber-400">${Math.round(vol).toLocaleString()} kg</span><span class="block text-[10px] text-zinc-500">últimos 7 días</span></div>
-                <div class="bg-[#0e0e12] p-3 rounded-xl border border-zinc-800"><span class="block text-[10px] uppercase font-bold text-zinc-500">Días activos</span><span class="text-2xl font-black text-white">${activeDays(weekStart, tomorrow)} / 7</span><span class="block text-[10px] text-zinc-500">esta semana</span></div>
+                <div class="bg-[#0e0e12] p-3 rounded-xl border border-zinc-800"><span class="block text-[10px] uppercase font-bold text-zinc-500">Días activos</span><span class="text-2xl font-black text-white">${daysActive} / 7</span><span class="block text-[10px] text-zinc-500">esta semana</span></div>
             </div>`;
     }
 
@@ -2593,6 +3032,7 @@ class AthleticsApp {
 
     cancelEdit() {
         const wasGym = this.editing.type === 'gym';
+        this._editingGymDuration = null;
         this.clearEditUI();
         const today = new Date().toISOString().split('T')[0];
         ['form-especifico', 'form-test-gym', 'form-test-lanz', 'form-competicion'].forEach(fid => document.getElementById(fid)?.reset());
@@ -2611,6 +3051,13 @@ class AthleticsApp {
     editItem(type, id) {
         const item = (this.data[type] || []).find(x => x.id === id);
         if (!item) return;
+        // RONDA 4.1 (bug 6): si hay un entreno en curso, se guarda el
+        // borrador ANTES de vaciar el formulario (sin preguntar: no se
+        // pierde nada y el banner permite retomarlo).
+        if (type === 'gym' && this.isWorkoutActive && this.editing.type !== 'gym') {
+            this.saveDraftNow();
+            this.showToast('Entreno en curso guardado como borrador', 'info');
+        }
         this.editing = { type, id };
         const tabFor = { especifico: 'especifico', gym: 'gimnasio', tests: 'tests', competiciones: 'competiciones' };
         this.switchTab(tabFor[type]);
@@ -2655,6 +3102,14 @@ class AthleticsApp {
             this.markEditing('form-competicion');
             document.getElementById('form-competicion')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         } else if (type === 'gym') {
+            // RONDA 4: el formulario vive en la sub-vista Entrenar; sin este
+            // cambio quedaria oculto en Historial (PLAN-V4 §3.3).
+            this.switchGymView('entrenar');
+            // RONDA 4.1 (bug 4): al editar se para el reloj y el descanso
+            // previos, y se conserva la duracion original de la sesion.
+            this.stopSessionClock();
+            this.stopRestTimer();
+            this._editingGymDuration = item.duracion || null;
             this.isWorkoutActive = true;
             document.getElementById('gym-preworkout-launcher')?.classList.add('hidden');
             document.getElementById('gym-active-workspace')?.classList.remove('hidden');
@@ -2707,7 +3162,10 @@ class AthleticsApp {
             userName: typeof obj.userName === 'string' ? obj.userName : '',
             bodyWeight: (typeof obj.bodyWeight === 'number' && obj.bodyWeight >= 35 && obj.bodyWeight <= 250) ? obj.bodyWeight : 75,
             especifico: arr(obj.especifico, 'especifico'),
-            gym: arr(obj.gym, 'gym'),
+            // RONDA 4.1 (bug 3): sesiones de gym normalizadas (ejercicios
+            // y series siempre arrays; series mezcladas peso/tiempo se
+            // dividen en dos entradas para no perder ninguna).
+            gym: arr(obj.gym, 'gym').map(s => normalizeGymSession(s)).filter(Boolean),
             tests: arr(obj.tests, 'tests'),
             competiciones: arr(obj.competiciones, 'competiciones'),
             rmBase: objField(obj.rmBase, 'rmBase'),
@@ -2723,12 +3181,70 @@ class AthleticsApp {
         return data;
     }
 
+    // RONDA 4.1: valida SOLO las secciones presentes en un archivo
+    // parcial (sin normalizar las ausentes a []: eso borraria el resto).
+    validatePartialBackupData(parsed) {
+        const out = {};
+        BACKUP_SECTION_KEYS.forEach(k => {
+            if (!(k in parsed)) return;
+            if (!Array.isArray(parsed[k])) throw new Error(`El campo "${k}" debe ser una lista.`);
+            let items = parsed[k].filter(x => x && typeof x === 'object')
+                .map((x, i) => x.id ? x : { ...x, id: `backup-${Date.now()}-${i}` });
+            if (k === 'gym') items = items.map(s => normalizeGymSession(s)).filter(Boolean);
+            out[k] = items;
+        });
+        return out;
+    }
+
+    // RONDA 4.1: exporta solo una seccion con el mismo formato de campo
+    // que la copia completa (p. ej. {competiciones: [...]}).
+    exportSectionBackup(section) {
+        if (!this.currentUser) { this.showToast('Inicia sesión para exportar tu copia de seguridad', 'error'); return; }
+        if (!BACKUP_SECTION_KEYS.includes(section)) return;
+        const payload = { [section]: this.data[section] || [] };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `athletics-pro-${section}-${new Date().toISOString().split('T')[0]}.json`;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        this.showToast(`Sección «${section}» exportada (${(this.data[section] || []).length} registros)`, 'success');
+    }
+
     async importBackupFile(input) {
         const file = input?.files?.[0];
         if (!file || !this.currentUser) { if (input) input.value = ''; return; }
+        // RONDA 4.1 (bug 1): sin carga inicial valida no se importa
+        // nada (fusionar sobre datos vacios seria perder el historial).
+        if (!this._dataLoaded) {
+            this.showToast('Tus datos aún no se han cargado: pulsa «Reintentar» antes de importar una copia.', 'error');
+            input.value = '';
+            return;
+        }
         let parsed;
         try { parsed = JSON.parse(await file.text()); }
         catch (e) { this.showToast('No se pudo leer el archivo: no es un JSON válido', 'error'); input.value = ''; return; }
+        // RONDA 4.1 (parciales): un archivo con solo algunas secciones y
+        // sin userId es un PARCIAL: se fusiona por id, nunca sobrescribe
+        // el resto con []. Un archivo completo (con userId, o con las 4
+        // secciones) sigue el flujo de siempre: sobrescritura con aviso.
+        const present = BACKUP_SECTION_KEYS.filter(k => k in parsed);
+        const isPartial = !('userId' in parsed) && present.length > 0 && present.length < BACKUP_SECTION_KEYS.length;
+        if (isPartial) {
+            let partial;
+            try { partial = this.validatePartialBackupData(parsed); }
+            catch (e) { this.showToast(e.message, 'error'); input.value = ''; return; }
+            const { merged, counts } = mergeBackupSections(this.data, partial);
+            const countsTxt = Object.entries(counts).map(([k, c]) => `${k}: +${c.added} nuevos, ${c.updated} actualizados`).join(' · ');
+            const ok = confirm(`Importar copia PARCIAL (fusionar, sin borrar nada)?\n\n${countsTxt}\n\nLos registros del archivo se añaden o actualizan por id; el resto de tus datos no se toca. ¿Continuar?`);
+            if (!ok) { input.value = ''; return; }
+            this.data = merged;
+            await this.saveToCloud();
+            input.value = '';
+            this.renderAll();
+            this.showToast(`Copia parcial fusionada: ${countsTxt}`, 'success');
+            return;
+        }
         let data;
         try { data = this.validateBackupData(parsed); }
         catch (e) { this.showToast(e.message, 'error'); input.value = ''; return; }
@@ -2736,12 +3252,27 @@ class AthleticsApp {
         const ok = confirm(`Restaurar copia de seguridad (${counts})?\n\nATENCIÓN: esto SOBRESCRIBIRÁ tus datos actuales en la nube con los del archivo. Esta acción no se puede deshacer. ¿Continuar?`);
         if (!ok) { input.value = ''; return; }
         this.data = data;
+        // La copia completa sustituye todos los datos: es seguro guardar.
+        this._dataLoaded = true;
         await this.saveToCloud();
         const bwInput = document.getElementById('gym-bodyweight-input');
         if (bwInput) bwInput.value = this.data.bodyWeight || 75;
         input.value = '';
         this.renderAll();
         this.showToast('Copia de seguridad restaurada', 'success');
+    }
+
+    // Reintento manual tras un fallo de carga (bug 1).
+    async retryLoadUserData() {
+        document.getElementById('load-error-banner')?.classList.add('hidden');
+        this._loadError = null;
+        await this.loadUserData();
+        if (this._dataLoaded) {
+            this.renderAll();
+            this.resetGymFormToDefault();
+            this.checkGymDraft();
+            this.showToast('Datos cargados correctamente', 'success');
+        }
     }
 
     async loadUserData() {
@@ -2772,11 +3303,30 @@ class AthleticsApp {
             } else {
                 this.resetData();
             }
-        } catch(e) {}
+            // RONDA 4.1 (bug 1): la carga termino bien; solo ahora se
+            // permite guardar en la nube.
+            this._dataLoaded = true;
+            this._loadError = null;
+            document.getElementById('load-error-banner')?.classList.add('hidden');
+        } catch(e) {
+            // RONDA 4.1 (bug 1): un fallo de red ya NO deja this.data vacio
+            // en silencio para que el siguiente guardado lo sobrescriba
+            // todo. Se marca no cargado y se muestra error con reintento.
+            this._dataLoaded = false;
+            this._loadError = e;
+            document.getElementById('load-error-banner')?.classList.remove('hidden');
+            console.error('Athletics Pro: no se pudieron cargar los datos', e);
+        }
     }
 
     async saveToCloud() {
         if(!this.currentUser) return;
+        // RONDA 4.1 (bug 1): si la carga inicial fallo (o aun no termino),
+        // NO escribir: un documento casi vacio borraria todo el historial.
+        if (!this._dataLoaded) {
+            this.showToast('Tus datos aún no se han cargado: no se guarda nada hasta que la carga funcione. Pulsa «Reintentar».', 'error');
+            return;
+        }
         this._gymTopCache = null; // MEJORA-V2: tras guardar, el Top Global se recalcula
 
         const sortDesc = (a, b) => new Date(b.fecha) - new Date(a.fecha);
@@ -2791,10 +3341,21 @@ class AthleticsApp {
             const payload = { userId: this.currentUser.uid, userEmail: this.currentUser.email, ...this.data };
             if(qs.empty) await addDoc(collection(db, "atletismo_users"), payload);
             else await setDoc(doc(db, "atletismo_users", qs.docs[0].id), payload);
-        } catch(e) {}
+        } catch(e) {
+            // RONDA 4.1 (bug 1): el error de guardado ya no se traga.
+            console.error('Athletics Pro: no se pudo guardar en la nube', e);
+            this.showToast('No se pudo guardar en la nube. Revisa la conexión e inténtalo de nuevo.', 'error');
+        }
     }
 
     async saveEspecifico() {
+        // RONDA 4.1 (bug 13): no guardar sesiones especificas vacias.
+        const disciplina = document.getElementById('esp-disciplina').value.trim();
+        const contenido = document.getElementById('esp-contenido').value.trim();
+        if (!disciplina || !contenido) {
+            this.showToast('Falta la disciplina y el contenido de la sesión específica.', 'error');
+            return;
+        }
         const wasEditing = this.editing.type === 'especifico';
         const nuevo = {
             id: wasEditing ? this.editing.id : Date.now().toString(),
@@ -2816,6 +3377,21 @@ class AthleticsApp {
     }
 
     async saveGym() {
+        const wasEditingGymEarly = this.editing.type === 'gym';
+        // RONDA 4.1 (bug 7): al editar, la sesion vieja se quita ANTES de
+        // calcular mejores marcas y rmBase; si no, la marca vieja (mas
+        // alta) seguiria contando y el 1RM nunca bajaria.
+        let oldGymExercises = [];
+        let oldGymSession = null;
+        if (wasEditingGymEarly) {
+            const oldIdx = this.data.gym.findIndex(x => x.id === this.editing.id);
+            if (oldIdx >= 0) {
+                oldGymSession = this.data.gym[oldIdx];
+                oldGymExercises = (oldGymSession.ejercicios || []).map(e => e.ejercicio);
+                this.data.gym.splice(oldIdx, 1);
+                this.recomputeRmBaseFor(oldGymExercises);
+            }
+        }
         const cards = document.querySelectorAll('#gym-ejercicios-container .gym-ex-card');
         const ejercicios = [];
         let totalVolumen = 0;
@@ -2881,17 +3457,27 @@ class AthleticsApp {
             }
         });
 
-        if (ejercicios.length === 0) return alert("Añade al menos un ejercicio con al menos una serie con datos (kilos/reps o tiempo).");
+        if (ejercicios.length === 0) {
+            // La sesion vieja se quito arriba para calcular: si no se
+            // guarda nada, se restaura en memoria (no se llego a subir).
+            if (oldGymSession) { this.data.gym.unshift(oldGymSession); this.recomputeRmBaseFor(oldGymExercises); }
+            return alert("Añade al menos un ejercicio con al menos una serie con datos (kilos/reps o tiempo).");
+        }
 
         const fechaVal = document.getElementById('gym-fecha').value;
         const nombreVal = document.getElementById('gym-nombre').value;
-        const duration = document.getElementById('gym-session-timer')?.textContent || '00:00';
+        // RONDA 4.1 (bug 4): al editar se conserva la duracion original
+        // (el reloj esta parado en 00:00); al crear, la del cronometro.
+        const duration = (wasEditingGymEarly && this._editingGymDuration)
+            ? this._editingGymDuration
+            : (document.getElementById('gym-session-timer')?.textContent || '00:00');
+        this._editingGymDuration = null;
 
         this.stopRestTimer();
         this.stopSessionClock();
         this.isWorkoutActive = false;
 
-        const wasEditingGym = this.editing.type === 'gym';
+        const wasEditingGym = wasEditingGymEarly;
         const nuevoGym = {
             id: wasEditingGym ? this.editing.id : Date.now().toString(),
             fecha: fechaVal,
@@ -2902,8 +3488,9 @@ class AthleticsApp {
             ejercicios
         };
         if (wasEditingGym) {
-            const gi = this.data.gym.findIndex(x => x.id === this.editing.id);
-            if (gi >= 0) this.data.gym[gi] = nuevoGym; else this.data.gym.unshift(nuevoGym);
+            // La sesion vieja ya se quito arriba; la nueva entra ordenada.
+            this.data.gym.unshift(nuevoGym);
+            this.recomputeRmBaseFor([...new Set([...oldGymExercises, ...ejercicios.map(e => e.ejercicio)])]);
         } else this.data.gym.unshift(nuevoGym);
 
         await this.saveToCloud();
@@ -2942,8 +3529,9 @@ class AthleticsApp {
         if (isNaN(peso) || isNaN(reps) || peso <= 0 || reps <= 0) return alert("Introduce un peso y unas repeticiones válidos.");
         const rmEstimado = Math.round(peso * (1 + 0.0333 * reps));
 
-        this.data.rmBase[ejercicio] = rmEstimado;
         const wasEditing = this.editing.type === 'tests';
+        const oldTest = wasEditing ? (this.data.tests || []).find(x => x.id === this.editing.id) : null;
+        this.data.rmBase[ejercicio] = rmEstimado;
         const nuevo = {
             id: wasEditing ? this.editing.id : Date.now().toString(), tipo: 'gimnasio', fecha: document.getElementById('test-gym-fecha').value,
             ejercicio, peso, reps, resultado: rmEstimado
@@ -2951,6 +3539,10 @@ class AthleticsApp {
         if (wasEditing) {
             const i = this.data.tests.findIndex(x => x.id === this.editing.id);
             if (i >= 0) this.data.tests[i] = nuevo; else this.data.tests.unshift(nuevo);
+            // RONDA 4.1 (bug 7): al editar un test a la baja, el rmBase se
+            // recalcula con gym + tests (la asignacion de arriba es un max
+            // provisional; el recomputo lo ajusta a la baja si toca).
+            this.recomputeRmBaseFor([...new Set([ejercicio, oldTest?.ejercicio].filter(Boolean))]);
         } else this.data.tests.unshift(nuevo);
         await this.saveToCloud();
         document.getElementById('form-test-gym')?.reset();
@@ -2988,6 +3580,13 @@ class AthleticsApp {
     }
 
     async saveCompeticion() {
+        // RONDA 4.1 (bug 13): no guardar competiciones vacias.
+        const nombreComp = document.getElementById('comp-nombre').value.trim();
+        const resultadoComp = document.getElementById('comp-resultado').value.trim();
+        if (!nombreComp || !resultadoComp) {
+            this.showToast('Falta el nombre del campeonato y la marca (resultado).', 'error');
+            return;
+        }
         const disc = document.getElementById('comp-disciplina').value;
         const datosExtra = {};
 
@@ -3037,7 +3636,18 @@ class AthleticsApp {
     async deleteItem(type, id) {
         if(confirm("¿Eliminar registro permanentemente?")) {
             if (this.editing.type === type && this.editing.id === id) this.clearEditUI();
+            // RONDA 4.1 (bug 7): al borrar, el rmBase de esos ejercicios
+            // se recalcula con lo que queda (puede bajar).
+            let affected = [];
+            if (type === 'gym') {
+                const gone = (this.data.gym || []).find(x => x.id === id);
+                affected = (gone?.ejercicios || []).map(e => e.ejercicio);
+            } else if (type === 'tests') {
+                const gone = (this.data.tests || []).find(x => x.id === id);
+                if (gone?.tipo === 'gimnasio' && gone.ejercicio) affected = [gone.ejercicio];
+            }
             this.data[type] = this.data[type].filter(x => x.id !== id);
+            if (affected.length) this.recomputeRmBaseFor(affected);
             await this.saveToCloud();
             this.showToast("Registro eliminado");
             this.renderAll();
@@ -3069,9 +3679,21 @@ class AthleticsApp {
         this.renderTestsList();
         this.renderCompeticionesList();
         this.renderPBSummary(pbs);
+        this.renderBackupCounts();
         this.renderCharts();
         
         safeCreateIcons();
+    }
+
+    // RONDA 4: conteos de la pestana Copia de seguridad (PLAN-V4 §3.4).
+    renderBackupCounts() {
+        const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+        set('backup-count-especifico', this.data.especifico.length);
+        set('backup-count-gym', this.data.gym.length);
+        set('backup-count-tests', this.data.tests.length);
+        set('backup-count-competiciones', this.data.competiciones.length);
+        set('backup-count-ejercicios', this.data.ejerciciosCatalogo.length);
+        set('backup-count-pb', Object.keys(this.computePBs()).length);
     }
 
     renderEspecificoList() {
@@ -3079,7 +3701,7 @@ class AthleticsApp {
         if (!c) return;
         const items = this.filterItems(this.data.especifico, this.filters.especifico, ['disciplina', 'contenido', 'notas', 'fecha']);
         if(!this.data.especifico.length) return c.innerHTML = this.emptyStateHTML('Aún no hay sesiones específicas. Registra la primera con el formulario de arriba.', 'Ir al formulario', "document.getElementById('form-especifico').scrollIntoView({behavior:'smooth'})");
-        if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', null, null);
+        if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', 'Limpiar búsqueda', "document.getElementById('filter-especifico').value=''; app.setFilter('especifico','')", 'search-x', 'Sin resultados');
         c.innerHTML = items.map(item => `
             <div class="bg-[#1f1f23] p-4 rounded-lg border border-zinc-800/60 flex justify-between items-start">
                 <div>
@@ -3102,11 +3724,13 @@ class AthleticsApp {
         const c = document.getElementById('lista-gym');
         if (!c) return;
         const items = this.filterItems(this.data.gym, this.filters.gym, ['nombre', 'fecha', 'ejercicios']);
-        if(!this.data.gym.length) return c.innerHTML = this.emptyStateHTML('Aún no hay sesiones de gimnasio. Pulsa «Empezar Entrenamiento» para registrar la primera.', null, null);
-        if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', null, null);
+        if(!this.data.gym.length) return c.innerHTML = this.emptyStateHTML('Pulsa «Empezar Entrenamiento» para registrar la primera.', 'Empezar entrenamiento', "app.switchGymView('entrenar')", 'dumbbell', 'Aún no hay sesiones de gimnasio');
+        if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', 'Limpiar búsqueda', "document.getElementById('filter-gym').value=''; app.setFilter('gym','')", 'search-x', 'Sin resultados');
         c.innerHTML = items.map(item => {
-            const vol = item.volumenTotal || item.ejercicios.reduce((acc, ej) => acc + ej.series.reduce((sAcc, s) => sAcc + ((parseFloat(s.kg) || 0) * (parseInt(s.reps) || 0)), 0), 0);
-            const timeTot = item.tiempoTotal || item.ejercicios.reduce((acc, ej) => acc + ej.series.reduce((sAcc, s) => sAcc + (isTimeSeries(s) ? parseFloat(s.tiempoSeg) || 0 : 0), 0), 0);
+            // RONDA 4.1 (bug 3): defensa con ?. por si una sesion importada
+            // viene sin `ejercicios` o una serie sin `series`.
+            const vol = item.volumenTotal || (item.ejercicios || []).reduce((acc, ej) => acc + (ej.series || []).reduce((sAcc, s) => sAcc + ((parseFloat(s.kg) || 0) * (parseInt(s.reps) || 0)), 0), 0);
+            const timeTot = item.tiempoTotal || (item.ejercicios || []).reduce((acc, ej) => acc + (ej.series || []).reduce((sAcc, s) => sAcc + (isTimeSeries(s) ? parseFloat(s.tiempoSeg) || 0 : 0), 0), 0);
             return `
             <div class="bg-[#1f1f23] p-5 rounded-lg border border-zinc-800/60">
                 <div class="flex justify-between items-center mb-4">
@@ -3115,7 +3739,7 @@ class AthleticsApp {
                             <h4 class="font-bold text-base text-white">${escapeHtml(item.nombre)}</h4>
                             <span class="text-[10px] font-bold bg-amber-500/15 text-amber-400 px-2 py-0.5 rounded border border-amber-500/20">${Math.round(vol).toLocaleString()} kg totales</span>
                             ${item.duracion ? `<span class="text-[10px] font-semibold bg-zinc-800 text-zinc-400 px-2 py-0.5 rounded">⏱ ${item.duracion}</span>` : ''}
-                            ${timeTot > 0 ? `<span class="text-[10px] font-bold bg-sky-500/15 text-sky-400 px-2 py-0.5 rounded border border-sky-500/20">⏱ ${fmtMMSS(timeTot)} tiempo</span>` : ''}
+                            ${timeTot > 0 ? `<span class="set-tag-time text-[10px] px-2 py-0.5 rounded border">⏱ ${fmtMMSS(timeTot)} tiempo</span>` : ''}
                         </div>
                         <span class="text-[11px] text-zinc-500">${item.fecha}</span>
                     </div>
@@ -3125,12 +3749,14 @@ class AthleticsApp {
                     </div>
                 </div>
                 <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                    ${item.ejercicios.map(ej => `
+                    ${(item.ejercicios || []).map(ej => `
                         <div class="bg-[#121215] p-3 rounded-lg border border-zinc-800">
                             <span class="text-xs font-bold text-amber-500 block mb-2">${escapeHtml(ej.ejercicio)}</span>
                             <div class="space-y-1">
-                                ${ej.series.map((s, i) => {
-                                    const tag = s.type === 'warmup' ? '<span class="text-sky-400 font-bold">[W]</span>' : (s.type === 'failure' ? '<span class="text-red-400 font-bold">[F]</span>' : '');
+                                ${(ej.series || []).map((s, i) => {
+                                    // RONDA 4.1 (P0-5): W en voltio con texto
+                                    // tinta, F en --danger con fondo suave.
+                                    const tag = s.type === 'warmup' ? '<span class="set-tag-w">[W]</span>' : (s.type === 'failure' ? '<span class="set-tag-f">[F]</span>' : '');
                                     const val = isTimeSeries(s) ? fmtMMSS(s.tiempoSeg) : `${s.kg} kg × ${s.reps} reps`;
                                     return `
                                     <div class="text-[11px] text-zinc-400 flex justify-between bg-[#1a1a1f] px-2 py-1 rounded">
@@ -3167,7 +3793,7 @@ class AthleticsApp {
     async editarRM(ej) {
         const current = this.getBest1RMForExercise(ej);
         const v = prompt(`Nuevo 1RM para ${ej} (kg):`, current || '');
-        if(v && !isNaN(parseFloat(v))) { this.data.rmBase[ej] = parseFloat(v); await this.saveToCloud(); this.renderAll(); }
+        if(v && !isNaN(parseFloat(v))) { this.data.rmBase[ej] = parseFloat(v); this._manualRmBase.add(ej); await this.saveToCloud(); this.renderAll(); }
     }
 
     renderTestsList() {
@@ -3175,7 +3801,7 @@ class AthleticsApp {
         if (!c) return;
         const items = this.filterItems(this.data.tests, this.filters.tests, ['ejercicio', 'subtipo', 'fecha', 'resultado']);
         if(!this.data.tests.length) return c.innerHTML = this.emptyStateHTML('Aún no hay tests registrados. Registra el primero con el formulario de arriba.', 'Ir al formulario', "document.getElementById('form-test-gym').scrollIntoView({behavior:'smooth'})");
-        if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', null, null);
+        if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', 'Limpiar búsqueda', "document.getElementById('filter-tests').value=''; app.setFilter('tests','')", 'search-x', 'Sin resultados');
         c.innerHTML = items.map(item => `
             <div class="bg-[#1f1f23] p-4 rounded-lg border border-zinc-800 flex justify-between items-center">
                 <div>
@@ -3197,7 +3823,7 @@ class AthleticsApp {
         if (!c) return;
         const items = this.filterItems(this.data.competiciones, this.filters.competiciones, ['nombre', 'disciplina', 'resultado', 'fecha', 'notas']);
         if(!this.data.competiciones.length) return c.innerHTML = this.emptyStateHTML('Aún no hay competiciones registradas. Registra la primera con el formulario de arriba.', 'Ir al formulario', "document.getElementById('form-competicion').scrollIntoView({behavior:'smooth'})");
-        if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', null, null);
+        if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', 'Limpiar búsqueda', "document.getElementById('filter-competiciones').value=''; app.setFilter('competiciones','')", 'search-x', 'Sin resultados');
         c.innerHTML = items.map(item => `
             <div class="bg-[#1f1f23] p-5 rounded-lg border border-zinc-800 flex justify-between items-start">
                 <div class="w-full">
@@ -3444,7 +4070,13 @@ class AthleticsApp {
 
     renderCharts() {
         if (typeof Chart === 'undefined') return;
-        Chart.defaults.color = '#4c5a50';
+        // RONDA 4: rama de modo oscuro (PLAN-V4 §4.6). En oscuro la rejilla
+        // y los ticks claros se pierden; se leen los tokens oscuros.
+        const isDarkCharts = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+        const chartTick = isDarkCharts ? '#a9b8a6' : '#84917f';
+        const chartGrid = isDarkCharts ? '#2a352b' : '#d8ded2';
+        const chartInk = isDarkCharts ? '#edf3ea' : '#4c5a50';
+        Chart.defaults.color = chartInk;
         Chart.defaults.font.family = 'Barlow';
 
         // DASHBOARD 1: CARGA MENSUAL
@@ -3503,8 +4135,8 @@ class AthleticsApp {
                     responsive: true, maintainAspectRatio: false,
                     plugins: { legend: { display: false } },
                     scales: {
-                        x: { grid: { display: false }, ticks: { color: '#84917f', font: { size: 10, weight: 'bold' } } },
-                        y: { grid: { color: '#d8ded2' }, ticks: { color: '#71717a', stepSize: 1 } }
+                        x: { grid: { display: false }, ticks: { color: chartTick, font: { size: 10, weight: 'bold' } } },
+                        y: { grid: { color: chartGrid }, ticks: { color: chartTick, stepSize: 1 } }
                     }
                 }
             });
@@ -3513,33 +4145,41 @@ class AthleticsApp {
         // DASHBOARD 2: POLAR AREA
         const ctxDashRadar = document.getElementById('dashRadarChart');
         if (ctxDashRadar && this.isChartVisible(ctxDashRadar)) {
-            if (this.dashRadarInstance) this.dashRadarInstance.destroy();
-            
             const numGym = this.data.gym.length;
             const numEsp = this.data.especifico.length;
             const numTest = this.data.tests.length;
             const numComp = this.data.competiciones.length;
 
             const hasData = (numGym + numEsp + numTest + numComp) > 0;
-
-            this.dashRadarInstance = new Chart(ctxDashRadar, {
+            // RONDA 4.1 (P1-10): sin datos no se crea el chart.
+            if (!hasData) {
+                if (this.dashRadarInstance) { this.dashRadarInstance.destroy(); this.dashRadarInstance = null; }
+                this.setChartEmpty(ctxDashRadar, true, 'Registra sesiones, tests o competiciones para ver la distribución de tu trabajo.');
+                safeCreateIcons();
+            } else {
+                this.setChartEmpty(ctxDashRadar, false);
+                if (this.dashRadarInstance) this.dashRadarInstance.destroy();
+            }
+            if (hasData) this.dashRadarInstance = new Chart(ctxDashRadar, {
                 type: 'polarArea',
                 data: {
                     labels: ['Fuerza / Gym', 'Trabajo Específico', 'Tests Mensuales', 'Competición'],
                     datasets: [{
-                        data: hasData ? [numGym, numEsp, numTest, numComp] : [1, 1, 1, 1],
-                        backgroundColor: ['rgba(93, 164, 0, 0.6)','rgba(59, 130, 246, 0.6)','rgba(16, 185, 129, 0.6)','rgba(168, 85, 247, 0.6)'],
-                        borderColor: ['#5da400','#3b82f6','#10b981','#a855f7'],
+                        // RONDA 4.1 (P0-5): paleta unica (verde, voltio,
+                        // tinta, dorado solo 4a serie).
+                        data: [numGym, numEsp, numTest, numComp],
+                        backgroundColor: ['rgba(93, 164, 0, 0.6)','rgba(198, 242, 78, 0.6)','rgba(19, 26, 21, 0.5)','rgba(122, 92, 0, 0.6)'],
+                        borderColor: ['#5da400','#c6f24e','#131a15','#7a5c00'],
                         borderWidth: 2
                     }]
                 },
                 options: {
                     responsive: true, maintainAspectRatio: false,
                     plugins: {
-                        legend: { position: 'bottom', labels: { color: '#84917f', boxWidth: 10, font: { size: 10 } } }
+                        legend: { position: 'bottom', labels: { color: chartTick, boxWidth: 10, font: { size: 10 } } }
                     },
                     scales: {
-                        r: { grid: { color: '#d8ded2' }, ticks: { display: false }, angleLines: { color: '#d8ded2' } }
+                        r: { grid: { color: chartGrid }, ticks: { display: false }, angleLines: { color: chartGrid } }
                     }
                 }
             });
@@ -3596,23 +4236,32 @@ class AthleticsApp {
             gymData.sort((a, b) => new Date(a.fecha) - new Date(b.fecha));
 
             if (this.gymProgressionChartInstance) this.gymProgressionChartInstance.destroy();
-
-            this.gymProgressionChartInstance = new Chart(ctxGymProg, {
+            // RONDA 4.1 (P1-10): sin datos no se crea el chart.
+            if (!gymData.length) {
+                this.gymProgressionChartInstance = null;
+                this.setChartEmpty(ctxGymProg, true, 'Registra entrenos de gimnasio para ver tu progresión aquí.');
+                safeCreateIcons();
+            } else {
+                this.setChartEmpty(ctxGymProg, false);
+            }
+            if (!gymData.length) { /* se salta la creacion del chart */ }
+            else this.gymProgressionChartInstance = new Chart(ctxGymProg, {
                 type: 'line',
                 data: {
-                    labels: gymData.length ? gymData.map(d => d.fecha) : ['Sin datos'],
+                    labels: gymData.map(d => d.fecha),
                     datasets: [
                         {
                             label: 'Peso Máximo Levantado (kg)',
-                            data: gymData.length ? gymData.map(d => d.maxKg) : [0],
-                            borderColor: '#10b981',
-                            backgroundColor: 'rgba(16, 185, 129, 0.15)',
-                            borderWidth: 3, pointBackgroundColor: '#0b0b0c', pointBorderColor: '#10b981',
+                            data: gymData.map(d => d.maxKg),
+                            // RONDA 4.1 (P0-5): verde unico, no esmeralda.
+                            borderColor: '#5da400',
+                            backgroundColor: 'rgba(93, 164, 0, 0.15)',
+                            borderWidth: 3, pointBackgroundColor: '#0b0b0c', pointBorderColor: '#5da400',
                             pointBorderWidth: 2, pointRadius: 5, fill: true, tension: 0.3
                         },
                         {
                             label: '1RM Estimado del día',
-                            data: gymData.length ? gymData.map(d => d.rmEstimado) : [0],
+                            data: gymData.map(d => d.rmEstimado),
                             borderColor: 'rgba(93, 164, 0, 0.7)',
                             borderDash: [5, 5],
                             borderWidth: 2, pointRadius: 0, fill: false, tension: 0.3
@@ -3623,7 +4272,7 @@ class AthleticsApp {
                     responsive: true, maintainAspectRatio: false,
                     interaction: { mode: 'index', intersect: false },
                     plugins: {
-                        legend: { display: true, labels: { color: '#84917f', boxWidth: 12 } },
+                        legend: { display: true, labels: { color: chartTick, boxWidth: 12 } },
                         tooltip: {
                             callbacks: {
                                 afterBody: function(context) {
@@ -3636,8 +4285,8 @@ class AthleticsApp {
                         }
                     },
                     scales: {
-                        x: { grid: { color: '#d8ded2', drawBorder: false } },
-                        y: { grid: { color: '#d8ded2', drawBorder: false }, title: { display: true, text: 'Kilos (kg)', color: '#4c5a50' } }
+                        x: { grid: { color: chartGrid, drawBorder: false } },
+                        y: { grid: { color: chartGrid, drawBorder: false }, title: { display: true, text: 'Kilos (kg)', color: chartInk } }
                     }
                 }
             });
@@ -3661,13 +4310,19 @@ class AthleticsApp {
                 .sort((a, b) => new Date(a.fecha) - new Date(b.fecha));
 
             if (this.testChartInstance) this.testChartInstance.destroy();
-            this.testChartInstance = new Chart(ctxTest, {
+            // RONDA 4.1 (P1-10): sin datos no se crea el chart.
+            if (!testFiltrados.length) {
+                this.testChartInstance = null;
+                this.setChartEmpty(ctxTest, true, 'Registra un test para ver su evolución aquí.');
+                safeCreateIcons();
+            } else this.setChartEmpty(ctxTest, false);
+            if (testFiltrados.length) this.testChartInstance = new Chart(ctxTest, {
                 type: 'line',
                 data: {
-                    labels: testFiltrados.length ? testFiltrados.map(t => t.fecha) : ['Sin datos'],
+                    labels: testFiltrados.map(t => t.fecha),
                     datasets: [{
                         label: `Evolución (${testSeleccionado || 'Test'})`,
-                        data: testFiltrados.length ? testFiltrados.map(t => t.resultado) : [0],
+                        data: testFiltrados.map(t => t.resultado),
                         borderColor: '#5da400', backgroundColor: 'rgba(93, 164, 0, 0.12)',
                         borderWidth: 3, pointBackgroundColor: '#ffffff', pointBorderColor: '#5da400',
                         pointBorderWidth: 2, pointRadius: 5, fill: true, tension: 0.3
@@ -3675,8 +4330,8 @@ class AthleticsApp {
                 },
                 options: {
                     responsive: true, maintainAspectRatio: false,
-                    plugins: { legend: { display: true, labels: { color: '#84917f', boxWidth: 12 } } },
-                    scales: { x: { grid: { color: '#d8ded2', drawBorder: false } }, y: { grid: { color: '#d8ded2', drawBorder: false } } }
+                    plugins: { legend: { display: true, labels: { color: chartTick, boxWidth: 12 } } },
+                    scales: { x: { grid: { color: chartGrid, drawBorder: false } }, y: { grid: { color: chartGrid, drawBorder: false } } }
                 }
             });
         }
@@ -3699,22 +4354,29 @@ class AthleticsApp {
                 .sort((a, b) => new Date(a.fecha) - new Date(b.fecha));
 
             if (this.compChartInstance) this.compChartInstance.destroy();
-            this.compChartInstance = new Chart(ctxComp, {
+            // RONDA 4.1 (P1-10): sin datos no se crea el chart.
+            if (!comps.length) {
+                this.compChartInstance = null;
+                this.setChartEmpty(ctxComp, true, 'Registra competiciones para ver la evolución de tus marcas.');
+                safeCreateIcons();
+            } else this.setChartEmpty(ctxComp, false);
+            if (comps.length) this.compChartInstance = new Chart(ctxComp, {
                 type: 'line',
                 data: {
-                    labels: comps.length ? comps.map(c => c.fecha) : ['Sin datos'],
+                    labels: comps.map(c => c.fecha),
                     datasets: [{
                         label: `Evolución Marca (${selectedCompDisc})`,
-                        data: comps.length ? comps.map(c => parseFloat(c.resultado) || 0) : [0],
-                        borderColor: '#3b82f6', backgroundColor: 'rgba(59, 130, 246, 0.12)',
-                        borderWidth: 3, pointBackgroundColor: '#0b0b0c', pointBorderColor: '#3b82f6',
+                        data: comps.map(c => parseFloat(c.resultado) || 0),
+                        // RONDA 4.1 (P0-5): verde unico, no azul.
+                        borderColor: '#5da400', backgroundColor: 'rgba(93, 164, 0, 0.12)',
+                        borderWidth: 3, pointBackgroundColor: '#0b0b0c', pointBorderColor: '#5da400',
                         pointBorderWidth: 2, pointRadius: 5, fill: true, tension: 0.3
                     }]
                 },
                 options: {
                     responsive: true, maintainAspectRatio: false,
-                    plugins: { legend: { display: true, labels: { color: '#84917f', boxWidth: 12 } } },
-                    scales: { x: { grid: { color: '#d8ded2', drawBorder: false } }, y: { grid: { color: '#d8ded2', drawBorder: false } } }
+                    plugins: { legend: { display: true, labels: { color: chartTick, boxWidth: 12 } } },
+                    scales: { x: { grid: { color: chartGrid, drawBorder: false } }, y: { grid: { color: chartGrid, drawBorder: false } } }
                 }
             });
         }

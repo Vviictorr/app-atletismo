@@ -325,3 +325,394 @@ Barlow / Barlow Condensed, un solo acento verde `#5da400` y voltio
 5. **Navegación inferior móvil:** ¿quiere también que la barra superior de
    pestañas se oculte en móvil para no duplicar navegación, o la dejamos
    como está?
+
+---
+
+# Ronda 4 — la mejor página de atletismo (FINAL — revisada en Fase 3)
+
+> **Estado:** implementada en la rama `mejora-v4` (base `origin/main`
+> `f50d4de`), **commiteada en local (876b53f) y sin push**. Especificación:
+> `PLAN-V4.md` (Fase 1). Fecha: 2026-12-11. Revisión independiente
+> (Fase 3): ver «Pruebas (Fase 3)» al final de esta sección.
+
+## Qué cambió
+
+- **8 pestañas principales:** Inicio (antes Dashboard, mismo id
+  `dashboard` por dentro), Específico, Gimnasio, Tests, Competiciones,
+  Arcade, Ranking y **Copia de seguridad como pestaña propia**
+  (salió del Dashboard; exportar/importar JSON y conteos de registros
+  viven ahora en `tab-copia`, con `renderBackupCounts()`).
+- **Gimnasio en 4 sub-pestañas** (píldoras sticky): **Entrenar**
+  (sesión en vivo + Calculadora % 1RM y discos + 1RM Base),
+  **Rangos** (insignia global, peso corporal, rangos por grupo y por
+  ejercicio), **Historial** (gráfica de progresión + buscador +
+  lista) y **Top** (Top Global de gimnasio). El **aviso de borrador va
+  por encima de las sub-pestañas**, siempre visible en Gimnasio.
+- **Barra inferior móvil con 5 botones** (Inicio, Específico,
+  Gimnasio, Tests, Competic.) en vez de 7; Arcade, Ranking y Copia
+  quedan en la fila de píldoras superior.
+- **Estilo de la vista previa en toda la app:** fondo `#eef1ec` con
+  degradado radial, tarjetas blancas radio 18 px, verde `#5da400`,
+  voltio `#c6f24e`, Barlow + Barlow Condensed, píldoras activas en
+  verde (principal) y en tinta/voltio (sub-pestañas de Gimnasio),
+  `max-width 1060px`, toast arriba centrado en píldora, barra de
+  descanso por encima de la barra inferior (`60px + safe-area + 12px`,
+  ancho `min(1060px, 100% - 24px)`), foco visible de 3 px,
+  `prefers-reduced-motion` y tokens oscuros alineados con el plan
+  (`--ink-2 #a9b8a6`, `--ink-3 #71816f`, `--line #2a352b`,
+  `--bg-2 #10150f`). El bloque `<style>` duplicado de `Index.html`
+  se eliminó: **fuente única de tokens en `styles.css`** (incluida la
+  animación cromática del rango Olímpico, que se conserva tal cual).
+- **Inicio gana accesos rápidos** (Específico / Gimnasio / Tests /
+  Ranking, botones de 64 px). El círculo de objetivo semanal de la
+  vista previa **no** se añadió: queda como decisión abierta (ver
+  abajo).
+- **Gráficas con rama oscura** en `renderCharts()` (`matchMedia`,
+  rejilla y ticks oscuros). Los 4 colores de serie del radar se
+  mantienen (son colores de datos).
+- **Service worker:** caché `athletics-pro-v2` → `athletics-pro-v4`
+  (si no, los usuarios instalados seguirían viendo la versión vieja).
+- **Accesibilidad/móvil:** botones de % de la calculadora y de tipo
+  de test subidos a 44 px. El cian desaparece del formulario de
+  competiciones (etiqueta e input de viento), pero se mantienen como
+  colores semánticos de datos, tal cual estaban en `main`: azul cielo
+  (`sky-400`) para las series de calentamiento [W], el cronómetro en
+  vivo y los tiempos, y cian (`cyan-400`) para la insignia de viento
+  en el historial de competiciones. El acento principal sigue siendo
+  un solo verde; el dorado, solo para podio/PB.
+
+## Riesgos del plan, resueltos
+
+1. `switchTab()` ya no reescribe `className`: solo alterna la clase
+   `active` (`classList.toggle`) en píldoras y barra inferior.
+2. `editItem('gym', …)` cambia sola a Entrenar
+   (`switchGymView('entrenar')`); `cancelEdit` ya volvía al lanzador.
+3. `switchGymView()` refresca lo propio de cada vista (calculadora,
+   rangos, Top) y llama a `renderCharts()`, como `switchTab()`: las
+   gráficas de sub-vistas ocultas se pintan al mostrarse.
+4. Banner de borrador por encima de las sub-pestañas; "Continuar
+   entreno" (`restoreGymDraft()`) cambia a Gimnasio → Entrenar.
+5. Barra de descanso por encima de la barra inferior; toast arriba.
+6. Caché del SW subida a v4.
+7. **121 IDs y 44 valores distintos de `onclick` (32 métodos
+   `app.*`/`arcade.*` en línea) intocables:** verificación repetida,
+   0 faltantes (ver Pruebas).
+
+## Qué se conservó (verificado, checklist §7 del plan)
+
+Gráficas (`dashDoughnutChart`, `dashRadarChart`,
+`gymProgressionChart`, `testChart`, `compChart`), círculo de
+porcentajes —el doughnut `dashDoughnutChart` (PLAN-V4 §4.6), no
+confundir con el círculo de objetivo semanal, que no se añadió—,
+botón «Nuevo Ejercicio» (`crearNuevoEjercicio()`, ahora
+también en Entrenar junto a «Añadir Ejercicio»), editar registros,
+copia de seguridad JSON (mismo formato, confirmación antes de
+sobrescribir), buscadores en historiales, resumen semanal, service
+worker, ejercicios de tiempo con cronómetro, descanso por hora de
+fin, borrador con aviso al recargar, rangos y PRs (con animación
+olímpica), Top Global (caché 60 s), Arcade (3 juegos, récords),
+tests, competiciones, específico, dashboard/Inicio.
+**Firebase intacto:** `firebaseConfig`, colección `atletismo_users`,
+nombres de campos, `loadUserData()` / `saveToCloud()` /
+`resetData()` sin cambios de estructura (el diff no toca ninguna
+de esas líneas). Borradores y temporizadores solo en localStorage.
+
+## Archivos tocados
+
+- `Index.html` (+211/−283): reestructuración de Gimnasio y Copia,
+  renombrado de etiquetas, barra inferior a 5 botones, `<style>`
+  eliminado, `max-width 1060px`.
+- `app.js` (+75/−27): `switchGymView()`, `switchTab()` con
+  `classList`, `editItem('gym')` y `restoreGymDraft()` a Entrenar,
+  `renderBackupCounts()`, rama oscura en `renderCharts()`, botones
+  de tipo de test a 44 px.
+- `styles.css` (+208/−28): tokens alineados, píldoras, sub-pestañas,
+  toast, barra de descanso, barra inferior, accesos rápidos,
+  animación olímpica, `prefers-reduced-motion`, foco 3 px.
+- `sw.js`: caché `athletics-pro-v4`.
+
+## Pruebas (Fase 2)
+
+- `node --check app.js` y `node --check sw.js`: OK.
+- Servidor local: `Index.html`, `app.js`, `styles.css`, `sw.js` y
+  `manifest.json` devuelven 200.
+- Verificación de IDs: 150 IDs en HTML, 0 duplicados; 121 IDs
+  usados en `app.js`, 0 faltantes (el único aparente,
+  `btn-cancel-edit`, se crea dinámicamente en `markEditing()`).
+  32 `onclick="app.*"` en HTML resuelven a método; 8 `data-target`
+  con su sección; 4 sub-vistas de Gimnasio con su botón y su
+  contenedor; colocación verificada (1RM y calculadora en Entrenar,
+  gráfica e historial en Historial, rangos en Rangos, Top en Top,
+  banner antes de las sub-pestañas, `backup-file-input` solo en
+  Copia).
+- **Smoke test en Node** (`/tmp/v4test/run.mjs`, no forma parte del
+  repo): el `app.js` real con Firebase redirigido a un stub y un DOM
+  falso construido desde el `Index.html` real — **45 comprobaciones,
+  0 fallos**: arranque, `switchTab` a las 8 pestañas, las 4
+  sub-vistas de Gimnasio (visibilidad + `.active` + gráfica
+  `gymProgressionChart` creada al mostrar Historial),
+  `editItem('gym')` desde Historial → Entrenar con el formulario
+  visible, `cancelEdit` → lanzador, `restoreGymDraft` → Entrenar,
+  `renderAll` con datos (doughnut, radar, estadísticas, conteos de
+  Copia), `renderCharts` en claro y en oscuro
+  (`Chart.defaults.color #4c5a50` / `#edf3ea`), toast creado.
+  Durante la prueba se cazó y corrigió un bug real: el reemplazo de
+  colores en `renderCharts()` había reescrito también los literales
+  de las nuevas constantes (`const chartTick = … : chartTick`,
+  error de TDZ en ejecución).
+- **No probado:** inicio de sesión real ni guardado en Firestore
+  (sin credenciales; el stub no escribe nada), ni el aspecto final
+  en un móvil real (sin navegador en este entorno). Para probarlo:
+  abrir la rama en el móvil, recorrer las 8 pestañas y las 4
+  sub-vistas de Gimnasio, recargar con un borrador, y comprobar que
+  siguen las gráficas, el círculo, el botón «Nuevo Ejercicio» y el
+  Top Global.
+
+## Pruebas (Fase 3 — verificación independiente, 2026-12-11)
+
+Revisión hecha desde cero sobre el árbol de trabajo, sin fiarse del
+resumen de la Fase 2. **0 bugs de código encontrados; 3 inexactitudes
+del borrador corregidas en esta sección** (estado, frase sobre
+azul/cian, y recuento de `onclick`; el «círculo de porcentajes» se
+aclara como el doughnut del dashboard).
+
+- `node --check app.js` y `node --check sw.js`: OK.
+  `manifest.json` es JSON válido. Servidor local: `Index.html`,
+  `app.js`, `styles.css`, `manifest.json` y `sw.js` devuelven 200.
+- IDs: 150 en `Index.html`, 0 duplicados; 121 usados en `app.js`,
+  0 faltantes (el único aparente, `btn-cancel-edit`, se crea
+  dinámicamente en `markEditing()`). Los 32 métodos `app.*` /
+  `arcade.*` de los 44 `onclick` resuelven; los 8 `data-target`
+  tienen su sección `tab-*`; las 4 sub-vistas de Gimnasio tienen su
+  botón y su contenedor; `switchGymView()` llama a `renderCharts()`.
+- Colocación: 1RM/calculadora en Entrenar, gráfica e historial en
+  Historial, rangos en Rangos, Top en Top, banner de borrador por
+  encima de las sub-pestañas, `backup-file-input` solo en Copia.
+  Barra inferior: 5 botones. Sin `<style>` duplicado en `Index.html`.
+- Firebase: el diff `origin/main` no toca ninguna línea de
+  `firebaseConfig`, `atletismo_users`, `loadUserData()` /
+  `saveToCloud()` / `resetData()` (solo cambia su número de línea);
+  ningún campo nuevo obligatorio; borradores y temporizadores solo
+  en localStorage. La rama oscura de `renderCharts()` usa ya las
+  constantes correctas (`chartTick`/`chartGrid`/`chartInk`), sin el
+  error de TDZ que la Fase 2 cazó y corrigió.
+- **Smoke test de la Fase 2 re-ejecutado** (`/tmp/v4test/run.mjs`,
+  app.js real con Firebase a stub y DOM falso del `Index.html`
+  real): **45 comprobaciones, 0 fallos**.
+- **Lógica pura en Node** (`/tmp/v4test/pure.cjs`, funciones
+  extraídas del `app.js` real): **16 comprobaciones, 0 fallos** —
+  `computeRestRemaining` (90 s restantes, 0 al llegar, 0 si pasa,
+  pausa, sin hora de fin), `isTimeSeries`/`timeSeriesTotal`,
+  `fmtMMSS`, `mergeCatalogue` (conserva customs, añade base) y
+  `calculateExerciseRank` (Sin Rango con 1RM 0, tier válido con
+  progreso 6–100, último tier al 100 % por encima del máximo,
+  grupos de banca y peso muerto).
+- **No probado (igual que en Fase 2):** inicio de sesión real ni
+  guardado en Firestore (sin credenciales), ni el aspecto final en
+  un móvil real (sin navegador en este entorno).
+
+## Pendiente / decisiones abiertas (del plan §9 y §4)
+
+1. **Picker de ejercicios en hoja inferior (§4.5): NO hecho en v4.**
+   Se mantiene el `<select>` agrupado con buscador. Es el cambio de
+   JS mayor y el resto de v4 ya funciona; queda para **v4.1**.
+2. **Círculo de objetivo semanal en Inicio (§4.1):** no añadido;
+   el resumen semanal ya existe. ¿Se quiere el donut de 132 px con
+   los datos de `renderWeeklySummary()`?
+3. **Barra inferior con 5 botones (§3.2):** aplicada. Si Víctor usa
+   Arcade o Ranking a diario, puede volver a 7 (coste: etiquetas
+   de 9 px).
+4. **Partir `app.js` en módulos ES (opción D, §5):** no hecho;
+   queda para v4.1 o más adelante. El stack sigue siendo
+   HTML/JS vanilla + Tailwind CDN + Chart.js, sin build: el ZIP se
+   sigue probando abriendo `Index.html` y GitHub Pages sigue sin
+   Actions.
+
+---
+
+## Ronda 4.1 — pulido hasta las 08:00 (2026-12-11, rama `mejora-v4`, sin push)
+
+Aplicadas las dos auditorías de la Ronda 4 (bugs + diseño/UX) y las tres
+funciones pendientes de la Ronda 4. Nada eliminado: gráficas, círculo %,
+Nuevo Ejercicio, editar, copia JSON, buscadores, resumen semanal, SW,
+tiempo, descanso por hora de fin, borrador, rangos/PRs, Top Global y
+Arcade siguen intactos. Firebase sin cambios de estructura (misma
+colección, mismos campos; lo nuevo es solo localStorage o lógica).
+
+### Bugs corregidos (numeración de la auditoría)
+
+1. **Carga con fallo de red ya no puede borrar el historial.** Nueva
+   bandera `this._dataLoaded` (solo `true` tras carga correcta);
+   `saveToCloud()` no escribe si no se cargó y avisa con toast; el
+   `catch` vacío de `loadUserData()` ahora muestra el banner
+   `#load-error-banner` con botón «Reintentar carga»
+   (`retryLoadUserData()`). El error de guardado también se muestra.
+2. **Borrador y descanso por usuario.** Claves localStorage con sufijo
+   `:<uid>` (`gymDraftKeyFor`/`restTimerKeyFor`); el borrador lleva
+   `userId` y se valida al restaurar; `logout()` limpia el borrador,
+   para el descanso y el reloj de sesión. Se lee la clave global vieja
+   como legado (una sola versión).
+3. **Importar backup con sesión sin `ejercicios` ya no rompe.**
+   `validateBackupData()` normaliza con `normalizeGymSession()`
+   (ejercicios/series siempre arrays) y `renderGymList()` usa `?.`.
+   Series mezcladas peso/tiempo en un ejercicio se dividen en dos
+   entradas/tarjetas (`splitMixedSeries` + `agregarEjercicioGym`),
+   nunca se pierden en silencio.
+4. **Editar desde Historial conserva la duración.** Se guarda
+   `_editingGymDuration` al entrar en edición y `saveGym()` la usa;
+   al entrar se paran reloj y descanso previos.
+5. **Descanso nuevo ya no se autodestruye.** El `setTimeout` de
+   `finishRestTimer()` guarda su id en `_restHideTimer` y
+   `startRestTimer()`/`stopRestTimer()` lo cancelan.
+6. **Editar desde Historial no descarta el entreno en curso.**
+   `editItem('gym')` hace `saveDraftNow()` (síncrono) antes de vaciar
+   el formulario y avisa con toast.
+7. **`rmBase` ya puede bajar.** `recomputeRmBaseFor(ejercicios)`
+   recalcula desde gym + tests; `saveGym()` (al editar) quita la
+   sesión vieja antes de calcular y la restaura si se cancela el
+   guardado por falta de series; `deleteItem()` (gym/tests) y
+   `saveTestGym()` (al editar) también recomputan. Los 1RM puestos a
+   mano con `editarRM()` en la sesión actual se conservan como suelo
+   (`_manualRmBase`); ver limitación abajo.
+8. **Service worker.** Solo `cache.put` si `resp.ok`; las navegaciones
+   (`mode === 'navigate'`, incluida `/`) sirven la `Index.html`
+   cacheada. Caché subida a `athletics-pro-v4-1`.
+9. **`startGymWorkout()` limpia el borrador viejo** (`clearGymDraft()`
+   al iniciar un entreno nuevo, no al restaurar).
+10. **Descanso expirado con la app cerrada avisa:** toast «Tu
+    descanso terminó mientras la app estaba cerrada».
+11. **El borrador caduca a las 48 h** (`isDraftExpired`, 48 h).
+12. **Calculadora de discos avisa del resto:** «+ 0,5 kg/lado sin
+    disco exacto» cuando el resto por lado es ≥ 0,05 kg.
+13. **No se guardan registros vacíos:** `saveEspecifico()` exige
+    disciplina + contenido; `saveCompeticion()` exige nombre +
+    resultado, con toast de error.
+14. **Sospecha (carrera del nombre al registrarse): aplicada.** El
+    nombre queda en `_pendingUserName` y la carga se marca válida
+    antes del primer guardado; `onAuthStateChanged` lo aplica si la
+    carga no trajo nombre.
+15. **Sospecha (Top Global solapado): aplicada.** `renderGymTopGlobal()`
+    memoiza la promesa en curso y el cuerpo lleva un contador de
+    generación: una llamada vieja ya no reescribe el tbody.
+
+### Diseño/UX (P0–P2)
+
+- **P0-1:** `body.tiene-descanso main { padding-bottom: 200px }`
+  (clase al mostrar la barra, se quita al pararla); en <380 px se
+  ocultan −15s/+15s; botones de la barra min. 44 px.
+- **P0-2:** `--accent-strong` → `#3f7300` (≈5,9:1 sobre blanco),
+  `--ink-3` → `#5c6b60`, `--gold` → `#7a5c00`; títulos de sección en
+  tinta (el verde queda en icono/barra); píldora activa con texto
+  `#131a15`.
+- **P0-3:** barra inferior **5 + «Más»** (decisión: NO a 7 botones,
+  que dejarían etiquetas de 9 px). La hoja «Más» lleva Competiciones,
+  Arcade, Ranking y Copia; `aria-current` sincronizado en ambas
+  navegaciones y en la hoja.
+- **P0-4:** rango Olímpico estático: borde dorado, fondo
+  `--accent-soft`, texto tinta; eliminados keyframes, gradientes y
+  `.olympic-text-chromatic` (también en `RANK_TIERS` y en
+  `renderOlympicRanks()`).
+- **P0-5:** paleta única de gráficos (verde, voltio, tinta, gris,
+  dorado solo 4ª serie); heatmap en verde/voltio. Se conservan como
+  semánticos: colores de tier, colores reales de discos y W/F
+  unificados (W voltio con texto tinta, F `--danger` con fondo
+  `--danger-soft`).
+- **P0-6:** `.btn-icono` (44 px) en check de serie, timer, ✕,
+  editar/eliminar y pausa de descanso; `.gym-type-btn` a 44 px;
+  estadísticas en vivo a 2 columnas en <480 px. (El número de serie
+  queda en 36 px: 44 px rompería la rejilla de 12 columnas de la
+  serie; documentado como desviación.)
+- **P1-7:** `.btn-primary` único (verde, texto tinta, 48 px, radio
+  14) aplicado a los envíos principales.
+- **P1-8:** Nuevo Ejercicio con modal (formulario con select de grupo
+  muscular, botones 48 px). El resto de `prompt()`/`confirm()`
+  (editar 1RM, cambiar nombre, nombre de rutina, confirmar
+  eliminar/restaurar) sigue nativo: pendiente, ver abajo.
+- **P1-9:** `.toast-success` (voltio, texto tinta) y `.toast-info`
+  (superficie, borde); icono por tipo, `role="status"`, 4 s.
+- **P1-10:** `emptyStateHTML` con icono Lucide 32 px, título + texto
+  + CTA siempre (gimnasio vacío: «Empezar entrenamiento» →
+  `switchGymView('entrenar')`; sin resultados: «Limpiar búsqueda»);
+  gráficos sin datos no crean el chart y muestran estado vacío.
+- **P1-11:** `updateRestTimerUI` usa variables CSS (sin
+  `text-red-400`/`text-emerald-400`); listener `matchMedia` dark →
+  `renderCharts()`; el color de la barra de progreso lo pone JS.
+- **P1-12:** eliminados `outline: none !important` y
+  `focus:outline-none`; foco único `:focus-visible` (3 px
+  `var(--accent)`, offset 2 px).
+- **P2 (lo que cupo):** título «Athletics Pro — Atletismo»; banner
+  de sincronización duplicado eliminado (queda el de la cabecera);
+  glosario 1RM/PB/PR/RPE en Inicio; «Saltar» → «Terminar descanso»;
+  sub-pestañas con borde/sombra; envíos de formulario a 48 px;
+  «Guardar test» corto; botones táctiles Arcade cortos; email oculto
+  en <640 px; calculadora 4 por fila en <480 px; tablas con
+  min-width 640 px. El banner de borrador sigue **siempre visible
+  en Gimnasio** (decisión: la auditoría de la Ronda 4 lo puso por
+  encima de las sub-pestañas justo para no perderlo al recargar en
+  Rangos; limitarlo a Entrenar obligaba a confiar en el cambio
+  automático de vista). «Cuerpo completo» no aparece en el código
+  (no había nada que renombrar).
+
+### Funciones pendientes de la Ronda 4 (hechas ahora)
+
+- **Picker de ejercicios en hoja inferior:** buscador arriba, grupos
+  como títulos, filas de 54 px con +, fila «+ Nuevo ejercicio» que
+  abre el modal. Sustituye al `<select>` visible en las tarjetas de
+  gimnasio (el `<select>` queda oculto con el mismo valor: escribe
+  en el mismo estado vía `onGymExerciseChange`, así rangos, series
+  previas, PRs y guardado funcionan igual) y también en test-gym
+  (botón «Elegir…»). En escritorio es modal centrado.
+- **Círculo de objetivo semanal en Inicio:** donut de 132 px con los
+  datos de `renderWeeklySummary()`. **Mide % de días activos de la
+  semana (X/7):** el máximo es la semana misma; no se inventa ningún
+  objetivo (p. ej. no se usa el volumen vs. la semana anterior como
+  «objetivo», porque la semana anterior no es una meta).
+- **Exportación parcial:** en Copia, exportar solo competiciones /
+  gimnasio / tests / específico con el mismo formato de campo
+  (`{competiciones: [...]}`). **Importar un parcial fusiona por id**
+  (añade nuevos, actualiza existentes, con confirmación y conteos);
+  nunca sobrescribe el resto con `[]`. Un archivo completo (con
+  `userId` o con las 4 secciones) sigue sobrescribiendo con aviso.
+- **NO se partió `app.js` en módulos ES:** demasiado riesgo de romper
+  imports del SW y el arranque por el beneficio; se documenta como
+  no hecho y por qué (igual que en v4).
+- **Barra inferior: decisión 5+Más** (ver P0-3).
+
+### Probado en esta ronda
+
+- `node --check app.js` y `node --check sw.js`: correctos.
+- Servido en local (`python3 -m http.server`): 200 en `Index.html`,
+  `app.js`, `styles.css`, `sw.js` y `manifest.json`.
+- IDs/`onclick`: 158 IDs en `Index.html`, 0 faltantes referenciados
+  desde `app.js`, todos los `onclick` `app.*`/`arcade.*` resuelven
+  (`/tmp/r41/ids.test.mjs`).
+- Lógica pura en Node (`/tmp/r41/pure.test.mjs`, funciones extraídas
+  del `app.js` real): `computeRestRemaining`, `fmtMMSS`,
+  `filterExercises`/`groupExercises`, `mergeCatalogue`,
+  `isDraftExpired` (48 h), `normalizeGymSession`/`splitMixedSeries`
+  (mezcla peso/tiempo → dos entradas, sin perder series),
+  `calcPlatesRemainder`/`fmtRemainderKg`, `mergeBackupSections`
+  (fusión por id sin tocar el resto) y claves por usuario: todo pasa.
+- **No probado:** inicio de sesión real ni guardado en Firestore
+  (sin credenciales), ni aspecto final en un móvil real (sin
+  navegador en este entorno). El picker, el modal, la hoja «Más» y
+  el donut no se han podido clicar en un navegador real.
+
+### Pendiente / decisiones abiertas tras la 4.1
+
+1. **Modales para el resto de `prompt()`/`confirm()`:** editar 1RM,
+   cambiar nombre, nombre de rutina personalizada y confirmación de
+   eliminar/restaurar siguen con diálogos nativos (P1-8 parcial).
+   ¿Se hace el modal de confirmación destructiva en la próxima ronda?
+2. **1RM manuales de sesiones anteriores y `rmBase`:** el recomputo
+   (bug 7) conserva como suelo solo los 1RM puestos a mano *en la
+   sesión actual* (`_manualRmBase`, solo memoria). Un 1RM manual de
+   una sesión anterior se puede perder al editar/borrar otra sesión
+   del mismo ejercicio. Para conservarlo siempre haría falta un
+   campo nuevo en Firestore (p. ej. `rmManual{}`); no se añadió en
+   esta ronda para no tocar la estructura de datos. ¿Se añade?
+3. **Número de serie a 44 px:** quedó en 36 px por la rejilla de la
+   serie (ver P0-6). Si Víctor lo nota pequeño, habría que rediseñar
+   la fila de la serie.
+4. **Barra inferior:** si Víctor echa en falta Competiciones abajo,
+   se puede reordenar qué 4 van fijas y qué va en «Más».
