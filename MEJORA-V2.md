@@ -933,3 +933,10 @@ Víctor probó la 4.4 y dijo: al recargar le salía lo de "continuar entreno" (e
 - `icon.svg` y los favicon/apple-touch-icon en línea actualizados con el mismo diseño.
 - Caché `athletics-pro-v4-9` y marca visible v4.9, como manda la regla de cada ronda.
 - Para ver el icono nuevo en el escritorio hay que borrar el acceso/instalación vieja y volver a instalar con «Instalar app»; el icono ya instalado no se actualiza solo.
+
+## Ronda 4.10 — icono clavado al de la foto
+
+- Víctor pidió el icono exactamente como el de su captura: cuadrado verde lima con los bordes bien redondeados y el rayo negro grueso de dentro de la app (el `zap` de Lucide), no un rayo genérico.
+- `icon.svg`: cuadrado con margen y radio 112 sobre lienzo 512, verde `#8fd31e`, rayo Lucide centrado con trazo redondeado. Favicon y apple-touch-icon con el mismo diseño.
+- Caché `athletics-pro-v4-10` y marca visible v4.10.
+- Para verlo en el escritorio: borrar el acceso/instalación vieja y volver a instalar con «Instalar app».
