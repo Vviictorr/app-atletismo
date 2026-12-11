@@ -831,3 +831,42 @@ Junta todas las mejoras pendientes en una sola entrega, sin quitar nada.
 **Pendiente de decisión de Víctor**
 - ¿Subo la rama `mejora-v4.4-recarga-entreno` a GitHub como rama de prueba, o prefiere una vista previa aquí primero?
 - Si al recargar le restaura un entreno vacío (solo pulsó "Empezar" y no hizo nada), ¿le parece bien que vuelva a él con el reloj en marcha, o prefiere que un entreno sin ninguna serie hecha no se restaure?
+
+## Ronda 4.5 — descansos y navegación tras recargar (2026-12-11, rama `mejora-v4.5-descansos-y-navegacion`, sin push)
+
+Víctor probó la 4.4 y dijo: al recargar le salía lo de "continuar entreno" (el banner, no la restauración automática), los descansos no le contaban bien, y le seguía llevando a Inicio en vez de quedarse en Gimnasio.
+
+**Causa raíz 1 — el descanso nunca se restauraba tras iniciar sesión.** `restoreRestTimer()` solo se llamaba en `initApp()`, ANTES de que Firebase devolviera el usuario: `currentUser` aún era null, así que buscaba la clave `:anon`, pero el descanso se había guardado con la clave `:<uid>` al iniciarlo ya logueado. El fallback solo miraba la clave global, no la del uid. Y tras iniciar sesión (`onAuthStateChanged`) `restoreRestTimer()` NO se volvía a llamar nunca. El descanso se perdía o no contaba.
+
+**Causa raíz 2 — la foto del descanso dentro del borrador quedaba desactualizada.** `collectGymDraft()` guarda `rest` solo con el estado del momento del último guardado, pero `startRestTimer()`, pausar/reanudar y +15 s NO disparaban ningún guardado del borrador (solo `persistRestTimer()`). El borrador se guardaba por `input`/`change` del formulario, así que si empezaba un descanso y recargaba sin tocar el formulario, el borrador traía `rest: null` y `restoreGymDraft()` no restauraba nada. Peor: al cancelar un descanso a mano (`stopRestTimer()`), el borrador conservaba la foto vieja con la hora de fin en el futuro, así que al recargar el descanso cancelado RESUCITABA.
+
+**Causa raíz 3 — la navegación no se persistía al recargar.** `beforeunload`/`pagehide` solo llamaban a `saveDraftNow()`, no a `persistNavState()` (solo `visibilitychange` al ocultar la página lo hacía, y en móvil no siempre llega antes de la recarga).
+
+**Sospecha 4 — el banner en vez de la restauración automática.** Lo que describe Víctor (banner "continuar entreno" + caer en Inicio) es exactamente el comportamiento de la versión que sirve el sitio en vivo (`main`), no el de la rama 4.4: la 4.4 restaura sola sin banner. Para probar la 4.4/4.5 hay que descargar el ZIP de la rama y abrir `Index.html`, NO usar la app instalada ni la web en vivo, que sirven `main` hasta que Víctor fusione. Aun así, se encontró y corrigió una vía por la que la rama podía comportarse como la vieja: `checkGymDraft()` enseñaba el banner siempre que había borrador, y si `restoreGymDraft()` fallaba en silencio (antes no devolvía nada), Víctor se quedaba en Inicio con el aviso escondido dentro de Gimnasio. Ahora `restoreGymDraft()` devuelve booleano y, si falla, se enseña el banner como vía manual.
+
+**Qué cambió**
+- `restoreRestTimer()` ya NO se llama en `initApp()` (pre-login). Se llama tras iniciar sesión, dentro de `restoreNavState()`: con borrador (como reserva si el borrador no trae foto del descanso) y sin borrador (descanso suelto). Busca en las tres claves (usuario, `:anon`, global legada, con `selectRestCandidate()` nuevo) y migra a la del usuario; un descanso caducado se borra y avisa una sola vez con toast; uno de otro usuario se rechaza.
+- Cada cambio de descanso sincroniza el borrador: al iniciar, pausar, reanudar y +15 s se llama a `saveDraftNow()` + `syncDraftRest()` (nuevo: actualiza SOLO la foto `rest` del borrador ya guardado, sin reconstruirlo ni crearlo si no lo hay). Al terminar o cancelar el descanso, `clearDraftRest()` (nuevo) borra la foto del borrador para que no resucite.
+- `beforeunload` y `pagehide` guardan TAMBIÉN la navegación (`persistNavState()`), además del borrador.
+- `readNavState()` también busca las tres claves y migra (antes solo la del usuario).
+- `restoreNavState()` es ahora el único punto de restauración tras iniciar sesión: con borrador restaura el entreno (Gimnasio > Entrenar) y si falla enseña el banner; sin borrador restaura el descanso suelto y la pestaña/sub-vista guardada. La sub-vista se fija ANTES de `switchTab()` para que el `persistNavState()` de este no guarde la vieja a medio cargar.
+- `restoreGymDraft()` devuelve true/false (con try/catch) y usa `applyRestSnapshot()` (nuevo, compartido con `restoreRestTimer()`): hora de fin absoluta si está activo (con tick arrancado siempre), segundos guardados si estaba pausado, false si caducó (entonces avisa una vez y limpia foto y claves).
+- Durante el trabajo, el test cazó y se corrigió un bug introducido por la propia edición: al añadir los helpers nuevos se había borrado `selectDraftCandidate()` del archivo (el borrador no se habría encontrado nunca). `node --check` no lo caza (es un ReferenceError en tiempo de ejecución); lo cazó `/tmp/test45.mjs`.
+
+**Qué se conservó (verificado)**
+- Las 5 gráficas, círculo de porcentajes, botón "Nuevo Ejercicio", editar registros, copia de seguridad JSON completa y parcial, buscadores, resumen semanal, service worker, ejercicios de tiempo, descanso por hora de fin, rangos por ejercicio (v4.2), PRs, Top Global, Arcade, plantillas de específico y "Verificar 1RM" (v4.3).
+- Datos: `firebaseConfig` sin cambios en el diff (0 líneas), colección `atletismo_users` sin tocar; borrador, descanso y navegación solo en localStorage, nunca en Firestore.
+
+**Archivos tocados**
+- `app.js` (+296/−102 en la ronda), `MEJORA-V2.md` (esta sección). `Index.html` no necesitó cambios.
+
+**Pruebas**
+- `node --check app.js` y `sw.js`: OK. Servidor local: Index.html, app.js, styles.css, manifest.json y sw.js dan 200.
+- IDs: 157 usados en JS, solo falta `btn-cancel-edit` (creado por JS al editar, como en rondas anteriores). 37 `onclick="app.*"` resuelven todos.
+- Lógica pura en Node (`/tmp/test45.mjs`, funciones extraídas del `app.js` real): **37 comprobaciones, 37 pasadas** — secuencia completa de recarga simulada: descanso de 90 s, recarga a los 30 s → quedan 60 s; pausado con 37 s conserva sus segundos aunque pasen 10 min; expirado avisa y no resucita (quedan 0 s); descanso suelto sin borrador se restaura (50 s); migración `:anon` (85 s); otro usuario rechazado; JSON roto y descanso vacío se saltan; sin borrador → Gimnasio/Rangos, con borrador → Gimnasio/Entrenar; Tests se restaura; pestaña inválida se rechaza; nada guardado → Inicio; navegación `:anon` migra; descanso cancelado (rest:null + sin clave) no resucita; borrador con ejercicios sin series se sigue guardando (no regresa la 4.4); borrador de otro usuario o caducado > 48 h se rechaza; y 8 comprobaciones estáticas sobre el `app.js` real (beforeunload/pagehide persisten la navegación, `restoreRestTimer()` ya no se llama pre-login, cada cambio de descanso sincroniza el borrador, al terminar/cancelar se limpia su foto, `restoreGymDraft()` devuelve booleano).
+- No probado: inicio de sesión real ni guardado en Firestore (sin credenciales), ni recarga real en un móvil (sin navegador en este entorno). Pendiente de prueba manual por Víctor: recargar en pleno descanso y comprobar que cuenta bien, recargar en Rangos y volver a Rangos, y recargar con un entreno y volver directo a Entrenar sin banner.
+
+**Pendiente de decisión de Víctor**
+- ¿Subo la rama `mejora-v4.5-descansos-y-navegacion` a GitHub como rama de prueba, o prefiere una vista previa aquí primero?
+- IMPORTANTE para probar: hay que descargar el ZIP de ESTA rama y abrir `Index.html`. La app instalada y la web en vivo sirven `main`, donde sigue el comportamiento viejo (banner + Inicio). Si prueba desde la app instalada, verá el fallo aunque la rama esté bien.
+- Si al recargar le restaura un entreno vacío (solo pulsó "Empezar" y no hizo nada), ¿le parece bien que vuelva a él con el reloj en marcha, o prefiere que un entreno sin ninguna serie hecha no se restaure? (Pregunta abierta desde la 4.4.)

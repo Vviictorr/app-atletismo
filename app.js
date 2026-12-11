@@ -707,6 +707,41 @@ function selectDraftCandidate(candidates, uid, nowTs) {
     }
     return null;
 }
+// Elige el descanso guardado entre las claves candidatas (usuario,
+// :anon y global legada), en ese orden. Un descanso de otro usuario no
+// vale; uno caducado tampoco (se devuelve con expired:true para avisar
+// una sola vez y limpiar las claves). Un descanso pausado no caduca por
+// tiempo: guarda los segundos que quedaban al pausar.
+// RONDA 4.5: antes restoreRestTimer() solo miraba la clave del usuario
+// actual (o :anon antes de iniciar sesión) y la global; un descanso
+// guardado con :<uid> no se encontraba nunca al recargar.
+function selectRestCandidate(candidates, uid, nowTs) {
+    for (const c of candidates || []) {
+        let s = null;
+        try { s = JSON.parse(c.raw || 'null'); } catch (e) { s = null; }
+        if (!s || typeof s !== 'object') continue;
+        if (s.userId && uid && s.userId !== uid) continue;
+        if (!s.paused && s.endTs && (nowTs || Date.now()) >= s.endTs) {
+            return { rest: s, key: c.key, expired: true };
+        }
+        if (!s.paused && !s.endTs) continue;
+        return { rest: s, key: c.key, expired: false };
+    }
+    return null;
+}
+// Elige el estado de navegación guardado entre las claves candidatas
+// (usuario, :anon y global legada), en ese orden. Solo vale un estado
+// con pestaña y sub-vista conocidas; se devuelve la clave para migrarlo
+// a la del usuario actual.
+function selectNavStateCandidate(candidates) {
+    for (const c of candidates || []) {
+        let s = null;
+        try { s = JSON.parse(c.raw || 'null'); } catch (e) { s = null; }
+        if (!isValidNavState(s)) continue;
+        return { nav: s, key: c.key };
+    }
+    return null;
+}
 // Normaliza UNA serie de gym importada (bug 3): series que no son objetos
 // se descartan; el resto conserva kg/reps/tiempoSeg/type/done con defecto.
 function normalizeGymSeries(series) {
@@ -993,12 +1028,17 @@ class AthleticsApp {
                 this.requestWakeLock();
             }
         });
-        window.addEventListener('beforeunload', () => this.saveDraftNow());
-        window.addEventListener('pagehide', () => this.saveDraftNow());
+        window.addEventListener('beforeunload', () => { this.saveDraftNow(); this.persistNavState(); });
+        window.addEventListener('pagehide', () => { this.saveDraftNow(); this.persistNavState(); });
         // RONDA 2: cualquier cambio en el formulario de gym alimenta el borrador.
         document.getElementById('form-gym')?.addEventListener('input', () => this.scheduleDraftSave());
         document.getElementById('form-gym')?.addEventListener('change', () => this.scheduleDraftSave());
-        this.restoreRestTimer();
+        // RONDA 4.5: el descanso NO se restaura aquí. En este punto
+        // currentUser aún es null, así que la clave sería :anon y un
+        // descanso guardado con :<uid> no se encontraría nunca; además
+        // la rama caducada borraría claves y enseñaría toasts detrás del
+        // modal de login. Se restaura tras iniciar sesión, dentro de
+        // restoreNavState() (ver onAuthStateChanged).
 
         document.getElementById('form-especifico')?.addEventListener('submit', (e) => { e.preventDefault(); this.saveEspecifico(); });
         document.getElementById('form-gym')?.addEventListener('submit', (e) => { e.preventDefault(); this.saveGym(); });
@@ -1026,20 +1066,59 @@ class AthleticsApp {
         } catch (e) {}
     }
     readNavState() {
-        try {
-            const s = JSON.parse(localStorage.getItem(this.navStateKey()) || 'null');
-            return isValidNavState(s) ? s : null;
-        } catch (e) { return null; }
+        // RONDA 4.5: como el borrador, se buscan las tres claves en orden
+        // (usuario, :anon, global legada) y la encontrada migra a la del
+        // usuario actual. Antes solo se leía la clave del usuario, así que
+        // una navegación guardada como anon no se encontraba al recargar.
+        if (!this.currentUser) return null;
+        const keys = [this.navStateKey(), NAV_STATE_KEY + ':anon', NAV_STATE_KEY];
+        const candidates = keys.map(k => {
+            let raw = null;
+            try { raw = localStorage.getItem(k); } catch (e) {}
+            return { key: k, raw };
+        });
+        const found = selectNavStateCandidate(candidates);
+        if (!found) return null;
+        candidates.forEach(c => {
+            if (c.key === found.key) return;
+            if (c.raw) { try { localStorage.removeItem(c.key); } catch (e) {} }
+        });
+        if (found.key !== this.navStateKey()) {
+            try {
+                localStorage.setItem(this.navStateKey(), JSON.stringify(found.nav));
+                localStorage.removeItem(NAV_STATE_KEY + ':anon');
+                localStorage.removeItem(NAV_STATE_KEY);
+            } catch (e) {}
+        }
+        return found.nav;
     }
     // RONDA 4.4: arranque tras iniciar sesión. Con borrador válido, el
     // entreno se restaura AUTOMÁTICAMENTE (Gimnasio > Entrenar); sin él,
     // se vuelve a la pestaña (y sub-vista) donde estaba; sin nada
     // guardado, Inicio (que es donde arranca el HTML por defecto).
+    // RONDA 4.5: es el ÚNICO punto de restauración tras iniciar sesión
+    // (antes el descanso se intentaba restaurar en initApp, sin usuario).
+    // Si la restauración automática del borrador falla, NO se deja a
+    // Víctor en Inicio con el banner escondido en Gimnasio: se enseña
+    // el banner para que pueda continuar a mano.
     restoreNavState() {
-        const draft = this.checkGymDraft();
-        if (draft) { this.restoreGymDraft(); return; }
+        const draft = this.checkGymDraft({ showBanner: false });
+        if (draft) {
+            let ok = false;
+            try { ok = this.restoreGymDraft(); } catch (e) { ok = false; }
+            if (ok) return;
+            this.showDraftBanner();
+            return;
+        }
+        // Sin borrador: un descanso suelto (sin entreno) también se
+        // restaura, no solo el que viene dentro del borrador.
+        this.restoreRestTimer();
         const nav = this.readNavState();
         if (!nav) return;
+        // Se fija la sub-vista ANTES de cambiar de pestaña: switchTab()
+        // persiste el estado al entrar, y si _gymView aún fuera
+        // 'entrenar' guardaría la sub-vista vieja antes de corregirla.
+        if (nav.tab === 'gimnasio') this._gymView = nav.gymView || 'entrenar';
         this.switchTab(nav.tab);
         if (nav.tab === 'gimnasio') this.switchGymView(nav.gymView || 'entrenar');
     }
@@ -1198,11 +1277,7 @@ class AthleticsApp {
             exerciseCount: ejercicios.length,
             nombre
         })) return null;
-        const restSnap = (this.restEndTimestamp || this.restPaused) ? {
-            endTs: this.restEndTimestamp, total: this.restTotal,
-            exercise: this.restExerciseName, paused: this.restPaused,
-            pausedRemaining: this.restPausedRemaining
-        } : null;
+        const restSnap = this.restSnapshot();
         return {
             v: 1, savedAt: Date.now(),
             userId: this.currentUser?.uid || null,
@@ -1210,6 +1285,51 @@ class AthleticsApp {
             nombre, sessionStartTimestamp: this.sessionStartTimestamp,
             ejercicios, rest: restSnap
         };
+    }
+
+    // Foto actual del descanso (hora de fin absoluta, no contador).
+    // null si no hay descanso activo ni pausado.
+    restSnapshot() {
+        if (!this.restEndTimestamp && !this.restPaused) return null;
+        return {
+            endTs: this.restEndTimestamp, total: this.restTotal,
+            exercise: this.restExerciseName, paused: this.restPaused,
+            pausedRemaining: this.restPausedRemaining
+        };
+    }
+
+    // RONDA 4.5: actualiza SOLO la foto del descanso dentro del borrador
+    // ya guardado, sin reconstruirlo desde el formulario. Se llama cada
+    // vez que el descanso cambia (inicia, pausa, reanuda, +15 s): antes
+    // solo se llamaba a persistRestTimer(), así que si se recargaba sin
+    // tocar el formulario el borrador traía rest:null (o una foto vieja)
+    // y el descanso no se restauraba. No crea un borrador si no lo hay.
+    syncDraftRest() {
+        if (!this.isWorkoutActive || this.editing?.type === 'gym') return;
+        let raw = null;
+        try { raw = localStorage.getItem(this.gymDraftKey()); } catch (e) {}
+        if (!raw) return;
+        let draft = null;
+        try { draft = JSON.parse(raw); } catch (e) { return; }
+        if (!draft || typeof draft !== 'object') return;
+        draft.rest = this.restSnapshot();
+        draft.savedAt = Date.now();
+        try { localStorage.setItem(this.gymDraftKey(), JSON.stringify(draft)); } catch (e) {}
+    }
+
+    // Lo contrario: el descanso terminó o se canceló, así que el borrador
+    // ya no debe guardar su foto. Sin esto, un descanso cancelado a mano
+    // resucitaba al recargar porque el borrador guardaba su hora de fin.
+    clearDraftRest() {
+        let raw = null;
+        try { raw = localStorage.getItem(this.gymDraftKey()); } catch (e) {}
+        if (!raw) return;
+        let draft = null;
+        try { draft = JSON.parse(raw); } catch (e) { return; }
+        if (!draft || typeof draft !== 'object' || !draft.rest) return;
+        draft.rest = null;
+        draft.savedAt = Date.now();
+        try { localStorage.setItem(this.gymDraftKey(), JSON.stringify(draft)); } catch (e) {}
     }
 
     clearGymDraft() {
@@ -1225,7 +1345,7 @@ class AthleticsApp {
         document.getElementById('gym-draft-banner')?.classList.add('hidden');
     }
 
-    checkGymDraft() {
+    checkGymDraft({ showBanner = true } = {}) {
         if (!this.currentUser) return null;
         const uid = this.currentUser.uid;
         // RONDA 4.4: se buscan las tres claves en orden (usuario, :anon,
@@ -1255,70 +1375,120 @@ class AthleticsApp {
             } catch (e) {}
         }
         this._pendingDraft = draft;
-        const banner = document.getElementById('gym-draft-banner');
-        const text = document.getElementById('gym-draft-text');
-        if (!banner) return draft;
-        const when = draft.savedAt ? new Date(draft.savedAt).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
-        if (text) text.textContent = `Entreno sin terminar${draft.nombre ? ` «${draft.nombre}»` : ''} · ${draft.ejercicios.length} ejercicio(s)${when ? ` · guardado ${when}` : ''}.`;
-        banner.classList.remove('hidden');
+        if (showBanner) this.showDraftBanner();
         return draft;
     }
 
+    // Enseña el banner "Entreno sin terminar" (con su texto). Solo se usa
+    // cuando la restauración automática no ha podido hacerse: en el
+    // arranque normal de la 4.4 el borrador se restaura solo y el banner
+    // se esconde, no se enseña. RONDA 4.5: antes checkGymDraft() enseñaba
+    // el banner siempre que había borrador, así que si restoreGymDraft()
+    // fallaba en silencio Víctor se quedaba en Inicio con el aviso
+    // escondido dentro de la pestaña Gimnasio.
+    showDraftBanner() {
+        const draft = this._pendingDraft;
+        if (!draft) return;
+        const banner = document.getElementById('gym-draft-banner');
+        const text = document.getElementById('gym-draft-text');
+        if (!banner) return;
+        const when = draft.savedAt ? new Date(draft.savedAt).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+        if (text) text.textContent = `Entreno sin terminar${draft.nombre ? ` «${draft.nombre}»` : ''} · ${draft.ejercicios.length} ejercicio(s)${when ? ` · guardado ${when}` : ''}.`;
+        banner.classList.remove('hidden');
+    }
+
+    // Devuelve true si el entreno se restauró y false si no se pudo
+    // (RONDA 4.5: antes no devolvía nada, así que un fallo silencioso
+    // dejaba a Víctor en Inicio con el banner escondido en Gimnasio).
     restoreGymDraft() {
         const draft = this._pendingDraft;
         // RONDA 4.1 (bug 2): el borrador debe ser del usuario actual.
-        if (!draft || (draft.userId && this.currentUser && draft.userId !== this.currentUser.uid)) return;
-        // RONDA 4: el banner vive por encima de las sub-pestanas, asi que
-        // "Continuar" debe llevar a la sub-vista Entrenar (PLAN-V4 §3.3).
-        this.switchTab('gimnasio');
-        this.switchGymView('entrenar');
-        document.getElementById('gym-draft-banner')?.classList.add('hidden');
-        this.isWorkoutActive = true;
-        // RONDA 4.4: el borrador ya es el entreno en vivo; se marca como
-        // consumido para que "Empezar" no vuelva a preguntar por él y el
-        // guardado en vivo tome el relevo.
-        this._pendingDraft = null;
-        document.getElementById('gym-preworkout-launcher')?.classList.add('hidden');
-        document.getElementById('gym-active-workspace')?.classList.remove('hidden');
-        if (draft.fecha) document.getElementById('gym-fecha').value = draft.fecha;
-        document.getElementById('gym-nombre').value = draft.nombre || '';
-        const container = document.getElementById('gym-ejercicios-container');
-        if (container) container.innerHTML = '';
-        (draft.ejercicios || []).forEach(ej => {
-            this.agregarEjercicioGym(ej.ejercicio, ej.series || [], ej.rest || '90', ej.tipo || null);
-        });
-        this.startSessionClock(draft.sessionStartTimestamp || Date.now());
-        // Descanso que estaba activo al salir: se restaura con su hora de fin.
-        if (draft.rest) {
-            this.restTotal = draft.rest.total || 90;
-            this.restExerciseName = draft.rest.exercise || 'Descanso';
-            if (draft.rest.paused) {
-                this.restPaused = true;
-                this.restPausedRemaining = draft.rest.pausedRemaining || 0;
-                this.restEndTimestamp = null;
-                document.getElementById('rest-timer-bar')?.classList.remove('hidden');
-                const exLabel = document.getElementById('rest-timer-exercise');
-                if (exLabel) exLabel.textContent = this.restExerciseName;
-                this.updateRestTimerUI();
-                this.persistRestTimer();
-            } else if (draft.rest.endTs && draft.rest.endTs > Date.now()) {
-                this.restPaused = false;
-                this.restEndTimestamp = draft.rest.endTs;
-                document.getElementById('rest-timer-bar')?.classList.remove('hidden');
-                const exLabel = document.getElementById('rest-timer-exercise');
-                if (exLabel) exLabel.textContent = this.restExerciseName;
-                this.updateRestTimerUI();
-                this.persistRestTimer();
-                this.startRestTick();
-                this.requestWakeLock();
-            } else if (draft.rest.endTs && draft.rest.endTs <= Date.now()) {
-                // RONDA 4.4 (bug 10 de la 4.1): el descanso terminó con la
-                // app cerrada; no desaparece en silencio.
-                this.showToast('El descanso terminó mientras la app estaba cerrada', 'info');
+        if (!draft || (draft.userId && this.currentUser && draft.userId !== this.currentUser.uid)) return false;
+        try {
+            // RONDA 4: el banner vive por encima de las sub-pestanas, asi que
+            // "Continuar" debe llevar a la sub-vista Entrenar (PLAN-V4 §3.3).
+            // La sub-vista se fija ANTES de cambiar de pestaña para que el
+            // persistNavState() de switchTab() no guarde la vieja.
+            this._gymView = 'entrenar';
+            this.switchTab('gimnasio');
+            this.switchGymView('entrenar');
+            document.getElementById('gym-draft-banner')?.classList.add('hidden');
+            this.isWorkoutActive = true;
+            // RONDA 4.4: el borrador ya es el entreno en vivo; se marca como
+            // consumido para que "Empezar" no vuelva a preguntar por él y el
+            // guardado en vivo tome el relevo.
+            this._pendingDraft = null;
+            document.getElementById('gym-preworkout-launcher')?.classList.add('hidden');
+            document.getElementById('gym-active-workspace')?.classList.remove('hidden');
+            if (draft.fecha) document.getElementById('gym-fecha').value = draft.fecha;
+            document.getElementById('gym-nombre').value = draft.nombre || '';
+            const container = document.getElementById('gym-ejercicios-container');
+            if (container) container.innerHTML = '';
+            (draft.ejercicios || []).forEach(ej => {
+                this.agregarEjercicioGym(ej.ejercicio, ej.series || [], ej.rest || '90', ej.tipo || null);
+            });
+            this.startSessionClock(draft.sessionStartTimestamp || Date.now());
+            // Descanso que estaba activo al salir: se restaura con su hora
+            // de fin. RONDA 4.5: si el borrador no trae foto del descanso
+            // (rest:null), se intenta la clave propia del descanso, que es
+            // siempre más fresca que la foto del borrador.
+            if (draft.rest) {
+                if (!this.applyRestSnapshot(draft.rest)) {
+                    // RONDA 4.4 (bug 10 de la 4.1): el descanso terminó con
+                    // la app cerrada; no desaparece en silencio. Se avisa
+                    // una sola vez y se limpia la foto para que no vuelva
+                    // a intentarse en el próximo arranque.
+                    this.showToast('El descanso terminó mientras la app estaba cerrada', 'info');
+                    this.clearDraftRest();
+                    try {
+                        localStorage.removeItem(this.restTimerKey());
+                        localStorage.removeItem(REST_TIMER_KEY + ':anon');
+                        localStorage.removeItem(REST_TIMER_KEY);
+                    } catch (e) {}
+                }
+            } else {
+                this.restoreRestTimer();
             }
+            this.updateLiveGymStats();
+            this.showToast('Entreno recuperado donde lo dejaste', 'success');
+            return true;
+        } catch (e) {
+            return false;
         }
-        this.updateLiveGymStats();
-        this.showToast('Entreno recuperado donde lo dejaste', 'success');
+    }
+
+    // Aplica una foto de descanso (del borrador o de la clave del
+    // descanso): hora de fin absoluta si está activo, segundos guardados
+    // si estaba pausado. Devuelve false si la foto venía caducada.
+    // El tick arranca siempre que haya un descanso activo restaurado.
+    applyRestSnapshot(snap) {
+        if (!snap) return false;
+        this.restTotal = snap.total || 90;
+        this.restExerciseName = snap.exercise || 'Descanso';
+        if (snap.paused) {
+            this.restPaused = true;
+            this.restPausedRemaining = Math.max(0, Math.round(snap.pausedRemaining || 0));
+            this.restEndTimestamp = null;
+            document.getElementById('rest-timer-bar')?.classList.remove('hidden');
+            const exLabel = document.getElementById('rest-timer-exercise');
+            if (exLabel) exLabel.textContent = this.restExerciseName;
+            this.updateRestTimerUI();
+            this.persistRestTimer();
+            return true;
+        }
+        if (snap.endTs && snap.endTs > Date.now()) {
+            this.restPaused = false;
+            this.restEndTimestamp = snap.endTs;
+            document.getElementById('rest-timer-bar')?.classList.remove('hidden');
+            const exLabel = document.getElementById('rest-timer-exercise');
+            if (exLabel) exLabel.textContent = this.restExerciseName;
+            this.updateRestTimerUI();
+            this.persistRestTimer();
+            this.startRestTick();
+            this.requestWakeLock();
+            return true;
+        }
+        return false;
     }
 
     discardGymDraft() {
@@ -1625,45 +1795,48 @@ class AthleticsApp {
         this._wakeLock = null;
     }
 
+    // RONDA 4.5: SOLO se llama tras iniciar sesión (desde
+    // restoreNavState, con o sin borrador). Antes solo se llamaba en
+    // initApp(), sin usuario: la clave era :anon y un descanso guardado
+    // con :<uid> no se encontraba nunca, así que el descanso se perdía o
+    // no contaba tras recargar. Busca en las tres claves (usuario, :anon,
+    // global legada) y migra la encontrada a la del usuario.
     restoreRestTimer() {
-        let saved = null;
-        try { saved = JSON.parse(localStorage.getItem(this.restTimerKey()) || 'null'); } catch (e) {}
-        if (!saved) { try { saved = JSON.parse(localStorage.getItem(REST_TIMER_KEY) || 'null'); } catch (e) {} }
-        if (!saved) return;
-        // RONDA 4.1 (bug 2): el descanso guardado debe ser del usuario actual.
-        if (saved.userId && this.currentUser && saved.userId !== this.currentUser.uid) {
-            try { localStorage.removeItem(this.restTimerKey()); } catch (e) {}
-            return;
-        }
-        this.restTotal = saved.total || 90;
-        this.restExerciseName = saved.exercise || 'Descanso';
-        if (saved.paused) {
-            this.restPaused = true;
-            this.restPausedRemaining = Math.max(0, Math.round(saved.pausedRemaining || 0));
-            this.restEndTimestamp = null;
-            const bar = document.getElementById('rest-timer-bar');
-            if (bar) bar.classList.remove('hidden');
-            const exLabel = document.getElementById('rest-timer-exercise');
-            if (exLabel) exLabel.textContent = this.restExerciseName;
-            this.updateRestTimerUI();
-            return;
-        }
-        if (saved.endTs && saved.endTs > Date.now()) {
-            this.restPaused = false;
-            this.restEndTimestamp = saved.endTs;
-            const bar = document.getElementById('rest-timer-bar');
-            if (bar) bar.classList.remove('hidden');
-            const exLabel = document.getElementById('rest-timer-exercise');
-            if (exLabel) exLabel.textContent = this.restExerciseName;
-            this.updateRestTimerUI();
-            this.startRestTick();
-            this.requestWakeLock();
-        } else {
-            // RONDA 4.1 (bug 10): el descanso expiro con la app cerrada;
+        if (!this.currentUser) return;
+        const uid = this.currentUser.uid;
+        const keys = [this.restTimerKey(), REST_TIMER_KEY + ':anon', REST_TIMER_KEY];
+        const candidates = keys.map(k => {
+            let raw = null;
+            try { raw = localStorage.getItem(k); } catch (e) {}
+            return { key: k, raw };
+        });
+        const found = selectRestCandidate(candidates, uid, Date.now());
+        if (!found) return;
+        // Limpieza: cualquier otra clave con contenido es un duplicado
+        // obsoleto o de otro usuario: se borra para que no resucite.
+        candidates.forEach(c => {
+            if (c.key === found.key) return;
+            if (c.raw) { try { localStorage.removeItem(c.key); } catch (e) {} }
+        });
+        if (found.expired) {
+            // RONDA 4.1 (bug 10): el descanso expiró con la app cerrada;
             // no se borra en silencio: se avisa al usuario.
-            try { localStorage.removeItem(this.restTimerKey()); localStorage.removeItem(REST_TIMER_KEY); } catch (e) {}
-            if (saved.endTs) this.showToast('Tu descanso terminó mientras la app estaba cerrada', 'info');
+            try {
+                localStorage.removeItem(this.restTimerKey());
+                localStorage.removeItem(REST_TIMER_KEY + ':anon');
+                localStorage.removeItem(REST_TIMER_KEY);
+            } catch (e) {}
+            this.showToast('Tu descanso terminó mientras la app estaba cerrada', 'info');
+            return;
         }
+        if (found.key !== this.restTimerKey()) {
+            try {
+                localStorage.setItem(this.restTimerKey(), JSON.stringify(found.rest));
+                localStorage.removeItem(REST_TIMER_KEY + ':anon');
+                localStorage.removeItem(REST_TIMER_KEY);
+            } catch (e) {}
+        }
+        this.applyRestSnapshot(found.rest);
     }
 
     startRestTick() {
@@ -1686,6 +1859,9 @@ class AthleticsApp {
         if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
         this.showToast(`⏰ ¡Descanso terminado! Siguiente serie de ${this.restExerciseName}`);
         try { localStorage.removeItem(this.restTimerKey()); } catch (e) {}
+        // RONDA 4.5: el descanso terminó; el borrador ya no debe guardar
+        // su foto o al recargar intentaría restaurar un descanso acabado.
+        this.clearDraftRest();
         this.releaseWakeLock();
         // RONDA 4.1 (bug 5): se guarda el id del timeout que oculta la
         // barra; si se inicia otro descanso antes, se cancela (antes el
@@ -1714,6 +1890,12 @@ class AthleticsApp {
 
         this.updateRestTimerUI();
         this.persistRestTimer();
+        // RONDA 4.5: el borrador guarda la foto del descanso en este
+        // mismo instante; si solo se persistiera la clave del descanso,
+        // un borrador guardado antes traería rest:null y al recargar el
+        // descanso no se restauraría.
+        this.saveDraftNow();
+        this.syncDraftRest();
         this.startRestTick();
         this.requestWakeLock();
     }
@@ -1773,6 +1955,10 @@ class AthleticsApp {
         }
         this.persistRestTimer();
         this.updateRestTimerUI();
+        // RONDA 4.5: al ajustar (+15 s) también se actualiza la foto del
+        // descanso en el borrador, no solo su clave propia.
+        this.saveDraftNow();
+        this.syncDraftRest();
     }
 
     toggleRestTimer() {
@@ -1795,6 +1981,10 @@ class AthleticsApp {
         }
         this.persistRestTimer();
         this.updateRestTimerUI();
+        // RONDA 4.5: al pausar o reanudar también se actualiza la foto
+        // del descanso en el borrador, no solo su clave propia.
+        this.saveDraftNow();
+        this.syncDraftRest();
     }
 
     stopRestTimer() {
@@ -1806,6 +1996,10 @@ class AthleticsApp {
         this.restPausedRemaining = 0;
         this.releaseWakeLock();
         try { localStorage.removeItem(this.restTimerKey()); } catch (e) {}
+        // RONDA 4.5: el descanso se canceló a mano; si el borrador
+        // conservara su foto, al recargar resucitaría un descanso que el
+        // usuario ya descartó.
+        this.clearDraftRest();
         document.getElementById('rest-timer-bar')?.classList.add('hidden');
         document.body.classList.remove('tiene-descanso');
     }
