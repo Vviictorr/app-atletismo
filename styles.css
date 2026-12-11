@@ -299,6 +299,10 @@ canvas { touch-action: none; user-select: none; }
 #rest-timer-bar {
     bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom) + 12px);
     width: min(1060px, calc(100% - 24px));
+    /* RONDA 4.6: por encima del modal de login (z-50) y de la hoja
+       "Mas": al recargar en pleno descanso la barra debe verse aunque
+       el modal de login aun no se haya resuelto. */
+    z-index: 60;
 }
 /* RONDA 4.1 (P0-1): con la barra visible el main gana 200 px abajo
    para que no tape el boton final; botones de descanso min. 44 px. */

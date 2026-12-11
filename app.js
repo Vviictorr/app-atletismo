@@ -449,6 +449,24 @@ const RANK_TIERS = [
 // ==========================================
 const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
+// RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
+// Cambiar en cada ronda junto con la version de cache de sw.js.
+const APP_VERSION = 'v4.6 · 11 dic 2026 · a9e0661';
+// RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
+// anterior; la notificacion se actualiza como mucho cada 5 s (Android
+// limita la frecuencia y el SW no puede contar cada segundo de forma
+// fiable: la cuenta exacta vive en la barra de la app).
+const REST_NOTIF_TAG = 'athletics-pro-rest';
+const REST_NOTIF_ASKED_KEY = 'athleticsPro_restNotifAsked_v1';
+const REST_NOTIF_UPDATE_STEP_S = 5;
+function restNotifBucket(remainingSec) {
+    return Math.ceil(Math.max(0, remainingSec || 0) / REST_NOTIF_UPDATE_STEP_S);
+}
+// ¿Toca actualizar la notificacion? Solo cuando cambia el tramo de 5 s
+// (o se fuerza, p. ej. al pausar, ajustar o terminar el descanso).
+function shouldUpdateRestNotif(lastBucket, remainingSec, force) {
+    return !!force || restNotifBucket(remainingSec) !== lastBucket;
+}
 const EXERCISE_GROUPS_KEY = 'athleticsPro_exerciseGroups_v1';
 
 // Grupos por parte del cuerpo (solo UI; el sistema de rangos usa
@@ -668,19 +686,26 @@ function isDraftExpired(savedAt, nowTs) {
 // sesion): pestaña actual + sub-vista de Gimnasio. Al arrancar se restaura
 // para no caer siempre en Inicio despues de recargar.
 const NAV_STATE_KEY = 'athleticsPro_navState_v1';
-const APP_TABS = ['inicio', 'especifico', 'gimnasio', 'tests', 'competiciones', 'arcade', 'ranking', 'copia'];
+// RONDA 4.6 (bug real de la 4.4/4.5): la lista decia 'inicio' pero la
+// pestana real es 'dashboard' (id="tab-dashboard" en Index.html), asi
+// que isValidNavState() rechazaba SIEMPRE la navegacion guardada y al
+// recargar se caia a Inicio aunque hubiera pestaña guardada. La lista
+// usa ahora los ids reales y 'inicio' se normaliza a 'dashboard' por
+// compatibilidad con estados guardados viejos.
+const APP_TABS = ['dashboard', 'especifico', 'gimnasio', 'tests', 'competiciones', 'arcade', 'ranking', 'copia'];
 const GYM_VIEWS = ['entrenar', 'rangos', 'historial', 'top'];
 function navStateKeyFor(uid) { return NAV_STATE_KEY + ':' + (uid || 'anon'); }
+function normalizeNavTab(tab) { return tab === 'inicio' ? 'dashboard' : tab; }
 function isValidNavState(s) {
-    return !!s && typeof s === 'object' && APP_TABS.includes(s.tab) && (!s.gymView || GYM_VIEWS.includes(s.gymView));
+    return !!s && typeof s === 'object' && APP_TABS.includes(normalizeNavTab(s.tab)) && (!s.gymView || GYM_VIEWS.includes(s.gymView));
 }
 // Decisión de arranque: con borrador válido, Gimnasio > Entrenar aunque
 // estuviera en otra pestaña; sin borrador, la pestaña (y sub-vista)
 // guardada; sin nada guardado, Inicio.
 function resolveStartupNav(savedNav, hasDraft) {
     if (hasDraft) return { tab: 'gimnasio', gymView: 'entrenar' };
-    if (isValidNavState(savedNav)) return { tab: savedNav.tab, gymView: savedNav.gymView || 'entrenar' };
-    return { tab: 'inicio', gymView: 'entrenar' };
+    if (isValidNavState(savedNav)) return { tab: normalizeNavTab(savedNav.tab), gymView: savedNav.gymView || 'entrenar' };
+    return { tab: 'dashboard', gymView: 'entrenar' };
 }
 // ¿Se guarda el borrador? Ronda 4.4: basta con estar en pleno entreno y
 // tener al menos una tarjeta de ejercicio (aunque sus series estén vacías:
@@ -884,7 +909,14 @@ class AthleticsApp {
         this._gymView = 'entrenar';
         // RONDA 4.4: pestaña actual y borrador pendiente de restaurar
         // (persistidos en localStorage; ver persistNavState/checkGymDraft).
-        this._currentTab = 'inicio';
+        this._currentTab = 'dashboard';
+        // RONDA 4.6: notificacion de descanso (tag + ultimo tramo de 5 s
+        // mostrado) y aviso pendiente si el descanso expiro antes de
+        // iniciar sesion (el toast no se puede enseñar tras el modal).
+        this._restNotifEnabled = false;
+        this._restNotifLastBucket = null;
+        this._restNotifInstance = null;
+        this._restExpiredWhileClosed = false;
         this._pendingDraft = null;
         // RONDA 4.3: filtros del historial especifico.
         this.espFilterDisc = 'todas';
@@ -911,6 +943,14 @@ class AthleticsApp {
     }
 
     initApp() {
+        // RONDA 4.6: restauracion ANTES de la autenticacion (ver
+        // restorePreAuthState): descanso y pestaña se pintan de inmediato
+        // desde las claves globales de localStorage, sin esperar a
+        // Firebase ni al usuario. Tras iniciar sesion se re-verifica
+        // con la clave del usuario y se corrige si hace falta.
+        this.restorePreAuthState();
+        this.updateAppVersionLabel();
+        this.updateRestNotifButton();
         const lanzContainer = document.getElementById('intentos-lanz-container');
         if(lanzContainer) {
             lanzContainer.innerHTML = '';
@@ -967,6 +1007,18 @@ class AthleticsApp {
                 // RONDA 4.4: restaura el entreno en curso si lo hay (Gimnasio
                 // > Entrenar, automático) o la pestaña donde estaba.
                 this.restoreNavState();
+                // RONDA 4.6: renderAll()/resetGymFormToDefault() no tocan
+                // la barra, pero si el descanso sigue activo tras el
+                // inicio de sesion se re-asegura visible aqui (por si el
+                // modal de login o un render la hubiera tapado).
+                this.ensureRestBarVisible();
+                // RONDA 4.6: si el descanso expiro antes de iniciar sesion,
+                // el aviso no se pudo enseñar entonces; se enseña ahora,
+                // una sola vez.
+                if (this._restExpiredWhileClosed) {
+                    this._restExpiredWhileClosed = false;
+                    this.showToast('Tu descanso terminó mientras la app estaba cerrada', 'info');
+                }
             } else {
                 this.currentUser = null;
                 this._dataLoaded = false;
@@ -1021,8 +1073,19 @@ class AthleticsApp {
         // borrador se guarda de forma SÍNCRONA (el debounce de 400 ms no
         // llega a tiempo si la recarga es inmediata).
         document.addEventListener('visibilitychange', () => {
-            if (document.hidden) { this.saveDraftNow(); this.persistNavState(); return; }
+            if (document.hidden) {
+                // RONDA 4.6: al ocultar tambien se persiste el descanso
+                // (su clave global) y se fuerza una actualizacion de la
+                // notificacion: en 2º plano el tick se ralentiza y la
+                // notificacion es la referencia visible que queda.
+                this.saveDraftNow(); this.persistNavState(); this.persistRestTimer();
+                if (this.restEndTimestamp || this.restPaused) this.showRestNotification(this.restRemaining, { force: true });
+                return;
+            }
             if (!document.hidden) {
+                // RONDA 4.6: al volver se pide al SW que compruebe si hay
+                // una version nueva (ademas del update del registro al cargar).
+                try { if (navigator.serviceWorker) navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {}); } catch (e) {}
                 this.updateRestTimerUI();
                 if (this.restEndTimestamp && !this.restPaused && computeRestRemaining(this.restEndTimestamp, Date.now(), false, 0) <= 0) this.finishRestTimer();
                 this.requestWakeLock();
@@ -1033,12 +1096,12 @@ class AthleticsApp {
         // RONDA 2: cualquier cambio en el formulario de gym alimenta el borrador.
         document.getElementById('form-gym')?.addEventListener('input', () => this.scheduleDraftSave());
         document.getElementById('form-gym')?.addEventListener('change', () => this.scheduleDraftSave());
-        // RONDA 4.5: el descanso NO se restaura aquí. En este punto
-        // currentUser aún es null, así que la clave sería :anon y un
-        // descanso guardado con :<uid> no se encontraría nunca; además
-        // la rama caducada borraría claves y enseñaría toasts detrás del
-        // modal de login. Se restaura tras iniciar sesión, dentro de
-        // restoreNavState() (ver onAuthStateChanged).
+        // RONDA 4.5/4.6: el descanso YA se restauro antes de la
+        // autenticacion en restorePreAuthState() (claves globales, sin
+        // usuario) y se re-verifica tras iniciar sesion en
+        // restoreNavState(). No se restaura aqui de nuevo: en este punto
+        // currentUser aun es null y la rama caducada enseñaria toasts
+        // detras del modal de login.
 
         document.getElementById('form-especifico')?.addEventListener('submit', (e) => { e.preventDefault(); this.saveEspecifico(); });
         document.getElementById('form-gym')?.addEventListener('submit', (e) => { e.preventDefault(); this.saveGym(); });
@@ -1057,13 +1120,18 @@ class AthleticsApp {
     // RONDA 4.4: navegación persistida (solo localStorage, por usuario).
     navStateKey() { return navStateKeyFor(this.currentUser?.uid); }
     persistNavState() {
-        try {
-            localStorage.setItem(this.navStateKey(), JSON.stringify({
-                tab: this._currentTab || 'inicio',
-                gymView: this._gymView || 'entrenar',
-                savedAt: Date.now()
-            }));
-        } catch (e) {}
+        // RONDA 4.6: ademas de la clave del usuario se escribe un
+        // ESPEJO en la clave global sin sufijo (NAV_STATE_KEY), legible
+        // sin usuario: es lo que lee la restauracion pre-auth al
+        // arrancar. La clave :<uid> sigue siendo la canonica; el espejo
+        // solo sirve para pintar la pestaña antes de iniciar sesion.
+        const nav = JSON.stringify({
+            tab: this._currentTab || 'dashboard',
+            gymView: this._gymView || 'entrenar',
+            savedAt: Date.now()
+        });
+        try { localStorage.setItem(this.navStateKey(), nav); } catch (e) {}
+        try { localStorage.setItem(NAV_STATE_KEY, nav); } catch (e) {}
     }
     readNavState() {
         // RONDA 4.5: como el borrador, se buscan las tres claves en orden
@@ -1079,18 +1147,111 @@ class AthleticsApp {
         });
         const found = selectNavStateCandidate(candidates);
         if (!found) return null;
+        // RONDA 4.6: solo se borra el duplicado :anon; el espejo
+        // global se CONSERVA (es la copia pre-auth de la proxima
+        // recarga; persistNavState lo reescribe en cada cambio).
         candidates.forEach(c => {
             if (c.key === found.key) return;
-            if (c.raw) { try { localStorage.removeItem(c.key); } catch (e) {} }
+            if (c.key === NAV_STATE_KEY + ':anon' && c.raw) { try { localStorage.removeItem(c.key); } catch (e) {} }
         });
         if (found.key !== this.navStateKey()) {
             try {
                 localStorage.setItem(this.navStateKey(), JSON.stringify(found.nav));
+                localStorage.setItem(NAV_STATE_KEY, JSON.stringify(found.nav));
                 localStorage.removeItem(NAV_STATE_KEY + ':anon');
-                localStorage.removeItem(NAV_STATE_KEY);
             } catch (e) {}
         }
         return found.nav;
+    }
+
+    // RONDA 4.6: restauracion ANTES de la autenticacion. Se ejecuta
+    // sincrona en initApp(), sin esperar a Firebase ni al usuario:
+    // lee SOLO las claves globales (sin sufijo) de descanso y
+    // navegacion, y si hay un borrador valido en las claves globales
+    // decide ir a Gimnasio > Entrenar. Pinta la barra de descanso con
+    // los segundos que quedaban y la pestaña correcta de inmediato.
+    // Tras iniciar sesion, restoreNavState() re-verifica todo con la
+    // clave :<uid> y corrige si el espejo era de otro usuario o estaba
+    // caducado. Un descanso caducado se limpia en silencio aqui (sin
+    // toast detras del modal) y se avisa tras iniciar sesion.
+    restorePreAuthState() {
+        try {
+            const rawRest = localStorage.getItem(REST_TIMER_KEY);
+            if (rawRest) {
+                let snap = null;
+                try { snap = JSON.parse(rawRest); } catch (e) { snap = null; }
+                if (snap && (snap.endTs || snap.paused)) {
+                    const expired = !snap.paused && snap.endTs && snap.endTs <= Date.now();
+                    if (expired) {
+                        this.clearRestTimerKeys();
+                        this._restExpiredWhileClosed = true;
+                    } else {
+                        this.applyRestSnapshot(snap);
+                    }
+                }
+            }
+        } catch (e) {}
+        try {
+            const rawNav = localStorage.getItem(NAV_STATE_KEY);
+            let savedNav = null;
+            try { savedNav = JSON.parse(rawNav || 'null'); } catch (e) { savedNav = null; }
+            const hasDraft = this.hasGymDraftPreAuth();
+            const nav = resolveStartupNav(savedNav, hasDraft);
+            this.applyNavStateLight(nav.tab, nav.gymView);
+        } catch (e) {}
+    }
+    // ¿Hay un borrador valido sin saber el usuario? Lee las claves
+    // globales (:anon y global) con selectDraftCandidate(uid=null): un
+    // borrador de otro usuario no se puede descartar aqui (no hay uid),
+    // pero se re-verifica tras iniciar sesion antes de restaurarlo.
+    hasGymDraftPreAuth() {
+        try {
+            const keys = [GYM_DRAFT_KEY + ':anon', GYM_DRAFT_KEY];
+            const candidates = keys.map(k => {
+                let raw = null;
+                try { raw = localStorage.getItem(k); } catch (e) {}
+                return { key: k, raw };
+            });
+            return !!selectDraftCandidate(candidates, null, Date.now());
+        } catch (e) { return false; }
+    }
+    // Pinta una pestaña (y sub-vista de Gimnasio) SIN renderizar nada:
+    // solo clases hidden/active y estado en memoria. Es lo que usa la
+    // restauracion pre-auth; el render completo lo hace switchTab()
+    // tras iniciar sesion. No persiste: no debe pisar la clave del
+    // usuario con :anon antes de saber quien es.
+    applyNavStateLight(tab, gymView) {
+        const t = normalizeNavTab(tab) || 'dashboard';
+        const gv = GYM_VIEWS.includes(gymView) ? gymView : 'entrenar';
+        this._currentTab = t;
+        this._gymView = gv;
+        document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
+        document.getElementById(`tab-${t}`)?.classList.remove('hidden');
+        document.querySelectorAll('.tab-btn, .bottom-nav-btn, .more-nav-btn').forEach(btn => {
+            const active = btn.dataset.target === t;
+            btn.classList.toggle('active', active);
+            if (active) btn.setAttribute('aria-current', 'page');
+            else btn.removeAttribute('aria-current');
+        });
+        document.querySelectorAll('.gym-subtab').forEach(btn => {
+            const active = btn.dataset.gymView === gv;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        ['entrenar', 'rangos', 'historial', 'top'].forEach(v => {
+            document.getElementById(`gym-view-${v}`)?.classList.toggle('hidden', v !== gv);
+        });
+    }
+    // Si hay descanso activo o pausado, la barra debe estar visible:
+    // ni el modal de login, ni el banner de borrador, ni renderAll, ni
+    // resetGymFormToDefault la ocultan (ninguno la toca), pero si algun
+    // camino futuro la escondiera, aqui se vuelve a enseñar con el
+    // tiempo correcto. El banner de borrador vive dentro de la pestaña
+    // Gimnasio (en flujo normal), nunca encima de la barra fija.
+    ensureRestBarVisible() {
+        if (!this.restEndTimestamp && !this.restPaused) return;
+        document.getElementById('rest-timer-bar')?.classList.remove('hidden');
+        this.updateRestTimerUI();
     }
     // RONDA 4.4: arranque tras iniciar sesión. Con borrador válido, el
     // entreno se restaura AUTOMÁTICAMENTE (Gimnasio > Entrenar); sin él,
@@ -1134,9 +1295,19 @@ class AthleticsApp {
         // borraría antes de que Víctor pudiera retomarlo.
         if (this.editing?.type === 'gym' || !this.isWorkoutActive) return;
         const draft = this.collectGymDraft();
+        // RONDA 4.6: ademas de la clave del usuario se escribe el espejo
+        // global (sin sufijo), legible sin usuario para la decision
+        // pre-auth (¿hay entreno? -> Gimnasio > Entrenar). Al borrar,
+        // se borra tambien el espejo para que no resucite.
         try {
-            if (draft) localStorage.setItem(this.gymDraftKey(), JSON.stringify(draft));
-            else localStorage.removeItem(this.gymDraftKey());
+            if (draft) {
+                const raw = JSON.stringify(draft);
+                localStorage.setItem(this.gymDraftKey(), raw);
+                localStorage.setItem(GYM_DRAFT_KEY, raw);
+            } else {
+                localStorage.removeItem(this.gymDraftKey());
+                localStorage.removeItem(GYM_DRAFT_KEY);
+            }
         } catch (e) {}
     }
 
@@ -1315,6 +1486,18 @@ class AthleticsApp {
         draft.rest = this.restSnapshot();
         draft.savedAt = Date.now();
         try { localStorage.setItem(this.gymDraftKey(), JSON.stringify(draft)); } catch (e) {}
+        // RONDA 4.6: el espejo global lleva la misma foto del descanso.
+        try {
+            const gRaw = localStorage.getItem(GYM_DRAFT_KEY);
+            if (gRaw) {
+                const g = JSON.parse(gRaw);
+                if (g && typeof g === 'object') {
+                    g.rest = this.restSnapshot();
+                    g.savedAt = Date.now();
+                    localStorage.setItem(GYM_DRAFT_KEY, JSON.stringify(g));
+                }
+            }
+        } catch (e) {}
     }
 
     // Lo contrario: el descanso terminó o se canceló, así que el borrador
@@ -1330,6 +1513,18 @@ class AthleticsApp {
         draft.rest = null;
         draft.savedAt = Date.now();
         try { localStorage.setItem(this.gymDraftKey(), JSON.stringify(draft)); } catch (e) {}
+        // RONDA 4.6: limpiar la foto tambien en el espejo global.
+        try {
+            const gRaw = localStorage.getItem(GYM_DRAFT_KEY);
+            if (gRaw) {
+                const g = JSON.parse(gRaw);
+                if (g && typeof g === 'object' && g.rest) {
+                    g.rest = null;
+                    g.savedAt = Date.now();
+                    localStorage.setItem(GYM_DRAFT_KEY, JSON.stringify(g));
+                }
+            }
+        } catch (e) {}
     }
 
     clearGymDraft() {
@@ -1358,20 +1553,23 @@ class AthleticsApp {
             return { key: k, raw };
         });
         const found = selectDraftCandidate(candidates, uid, Date.now());
-        // Limpieza: cualquier otra clave con contenido es un duplicado
-        // obsoleto, un borrador caducado o de otro usuario: se borra para
-        // que no resucite cuando el borrador elegido se descarte.
+        // Limpieza: si no hay borrador valido, todo lo que haya es
+        // caducado, de otro usuario o vacio y se borra (incluido el
+        // espejo global). Si lo hay, solo se borra el duplicado :anon:
+        // el espejo global se CONSERVA (RONDA 4.6, copia pre-auth).
         candidates.forEach(c => {
             if (found && c.key === found.key) return;
-            if (c.raw) { try { localStorage.removeItem(c.key); } catch (e) {} }
+            if (!found || c.key === GYM_DRAFT_KEY + ':anon') {
+                if (c.raw) { try { localStorage.removeItem(c.key); } catch (e) {} }
+            }
         });
         if (!found) { this._pendingDraft = null; return null; }
         const draft = found.draft;
         if (found.key !== this.gymDraftKey()) {
             try {
                 localStorage.setItem(this.gymDraftKey(), JSON.stringify(draft));
+                localStorage.setItem(GYM_DRAFT_KEY, JSON.stringify(draft));
                 localStorage.removeItem(GYM_DRAFT_KEY + ':anon');
-                localStorage.removeItem(GYM_DRAFT_KEY);
             } catch (e) {}
         }
         this._pendingDraft = draft;
@@ -1474,6 +1672,10 @@ class AthleticsApp {
             if (exLabel) exLabel.textContent = this.restExerciseName;
             this.updateRestTimerUI();
             this.persistRestTimer();
+            // RONDA 4.6: un descanso pausado restaurado tambien retoma
+            // su notificacion ("En pausa"), sin volver a pedir permiso.
+            this._restNotifLastBucket = null;
+            this.showRestNotification(this.restPausedRemaining, { force: true, paused: true });
             return true;
         }
         if (snap.endTs && snap.endTs > Date.now()) {
@@ -1486,6 +1688,11 @@ class AthleticsApp {
             this.persistRestTimer();
             this.startRestTick();
             this.requestWakeLock();
+            // RONDA 4.6: al restaurar un descanso (recarga) la
+            // notificacion retoma con lo que queda, sin volver a pedir
+            // permiso (solo si ya estaba concedido).
+            this._restNotifLastBucket = null;
+            this.showRestNotification(computeRestRemaining(this.restEndTimestamp, Date.now(), false, 0), { force: true });
             return true;
         }
         return false;
@@ -1771,14 +1978,31 @@ class AthleticsApp {
     // Estado persistido en localStorage (REST_TIMER_KEY), nunca en Firestore.
     // ==========================================
     persistRestTimer() {
+        // RONDA 4.6: ademas de la clave del usuario se escribe el ESPEJO
+        // en la clave global sin sufijo (REST_TIMER_KEY), legible sin
+        // usuario: es lo que lee la restauracion pre-auth al arrancar.
+        // Al limpiar se borran usuario, :anon y global.
         try {
-            if (!this.restEndTimestamp && !this.restPaused) { localStorage.removeItem(this.restTimerKey()); return; }
-            localStorage.setItem(this.restTimerKey(), JSON.stringify({
+            if (!this.restEndTimestamp && !this.restPaused) {
+                this.clearRestTimerKeys();
+                return;
+            }
+            const raw = JSON.stringify({
                 endTs: this.restEndTimestamp, total: this.restTotal,
                 exercise: this.restExerciseName, paused: this.restPaused,
                 pausedRemaining: this.restPausedRemaining,
                 userId: this.currentUser?.uid || null
-            }));
+            });
+            localStorage.setItem(this.restTimerKey(), raw);
+            localStorage.setItem(REST_TIMER_KEY, raw);
+        } catch (e) {}
+    }
+    // Borra las tres claves del descanso (usuario, :anon y global).
+    clearRestTimerKeys() {
+        try {
+            localStorage.removeItem(this.restTimerKey());
+            localStorage.removeItem(REST_TIMER_KEY + ':anon');
+            localStorage.removeItem(REST_TIMER_KEY);
         } catch (e) {}
     }
 
@@ -1812,39 +2036,142 @@ class AthleticsApp {
         });
         const found = selectRestCandidate(candidates, uid, Date.now());
         if (!found) return;
-        // Limpieza: cualquier otra clave con contenido es un duplicado
-        // obsoleto o de otro usuario: se borra para que no resucite.
+        // Limpieza (RONDA 4.6): solo se borra el duplicado :anon; el
+        // espejo global se CONSERVA como copia pre-auth de la proxima
+        // recarga (persistRestTimer lo reescribe en cada cambio).
         candidates.forEach(c => {
             if (c.key === found.key) return;
-            if (c.raw) { try { localStorage.removeItem(c.key); } catch (e) {} }
+            if (c.key === REST_TIMER_KEY + ':anon' && c.raw) { try { localStorage.removeItem(c.key); } catch (e) {} }
         });
         if (found.expired) {
             // RONDA 4.1 (bug 10): el descanso expiró con la app cerrada;
             // no se borra en silencio: se avisa al usuario.
-            try {
-                localStorage.removeItem(this.restTimerKey());
-                localStorage.removeItem(REST_TIMER_KEY + ':anon');
-                localStorage.removeItem(REST_TIMER_KEY);
-            } catch (e) {}
+            this.clearRestTimerKeys();
             this.showToast('Tu descanso terminó mientras la app estaba cerrada', 'info');
             return;
         }
         if (found.key !== this.restTimerKey()) {
             try {
                 localStorage.setItem(this.restTimerKey(), JSON.stringify(found.rest));
+                localStorage.setItem(REST_TIMER_KEY, JSON.stringify(found.rest));
                 localStorage.removeItem(REST_TIMER_KEY + ':anon');
-                localStorage.removeItem(REST_TIMER_KEY);
             } catch (e) {}
         }
         this.applyRestSnapshot(found.rest);
+    }
+
+    // ==========================================
+    // RONDA 4.6: NOTIFICACION DE DESCANSO (movil)
+    // ==========================================
+    // Honestidad sobre los limites: Android limita la frecuencia con la
+    // que una notificacion puede actualizarse y el service worker no
+    // puede contar cada segundo de forma fiable (en 2º plano los
+    // temporizadores se ralentizan). Por eso la notificacion se
+    // actualiza como mucho cada 5 s (tramos de REST_NOTIF_UPDATE_STEP_S)
+    // y solo el aviso de fin es lo fiable al segundo: la cuenta exacta
+    // vive siempre en la barra de la app. En el ZIP abierto como
+    // file:// no hay service worker: se usa la Notification directa.
+    updateAppVersionLabel() {
+        const el = document.getElementById('app-version-label');
+        if (el) el.textContent = `Athletics Pro ${APP_VERSION}`;
+    }
+    updateRestNotifButton() {
+        const state = document.getElementById('rest-notif-state');
+        if (!state) return;
+        if (!('Notification' in window)) { state.textContent = 'No disponible en este navegador.'; return; }
+        if (Notification.permission === 'granted') state.textContent = 'Avisos activados: te avisaremos cuando termine el descanso.';
+        else if (Notification.permission === 'denied') state.textContent = 'Avisos bloqueados en el navegador: actívalos en los ajustes del sitio para recibir el aviso de fin de descanso.';
+        else state.textContent = 'Avisos sin activar: al iniciar tu primer descanso te preguntaremos si quieres el aviso de fin.';
+    }
+    // Pide el permiso con explicacion en la app (no a ciegas). Se llama
+    // una sola vez: al iniciar el primer descanso, o al pulsar el boton
+    // de Copia de seguridad. Devuelve true si quedo concedido.
+    async requestRestNotificationPermission(fromUser = false) {
+        if (!('Notification' in window)) return false;
+        if (Notification.permission === 'granted') { this._restNotifEnabled = true; this.updateRestNotifButton(); return true; }
+        if (Notification.permission === 'denied') { this._restNotifEnabled = false; this.updateRestNotifButton(); return false; }
+        let asked = false;
+        try { asked = localStorage.getItem(REST_NOTIF_ASKED_KEY) === '1'; } catch (e) {}
+        if (asked && !fromUser) return false;
+        const ok = await this.showConfirm({
+            title: '¿Avisarte cuando termine el descanso?',
+            message: 'Si lo activas, al iniciar un descanso verás una notificación con el tiempo que queda (se actualiza cada 5 segundos) y otra cuando termine, aunque la app esté en segundo plano. La cuenta exacta seguirá en la barra de la app.',
+            confirmText: 'Activar avisos',
+            danger: false
+        });
+        try { localStorage.setItem(REST_NOTIF_ASKED_KEY, '1'); } catch (e) {}
+        if (!ok) { this.updateRestNotifButton(); return false; }
+        let perm = 'default';
+        try { perm = await Notification.requestPermission(); } catch (e) { perm = Notification.permission || 'default'; }
+        this._restNotifEnabled = perm === 'granted';
+        this.updateRestNotifButton();
+        return this._restNotifEnabled;
+    }
+    // Pregunta por el permiso solo la primera vez que hay un descanso
+    // (sin bloquear el inicio del descanso: se lanza y se sigue).
+    ensureRestNotificationPermission() {
+        if (!('Notification' in window) || Notification.permission !== 'default') {
+            this._restNotifEnabled = Notification.permission === 'granted';
+            return;
+        }
+        let asked = false;
+        try { asked = localStorage.getItem(REST_NOTIF_ASKED_KEY) === '1'; } catch (e) {}
+        if (asked) return;
+        this.requestRestNotificationPermission(false);
+    }
+    // Muestra o actualiza la notificacion de descanso (throttle a 5 s).
+    // options: {force} (pausa/ajuste), {paused} (texto "En pausa"),
+    // {final} (aviso de fin, con sonido/vibracion fuera de aqui).
+    async showRestNotification(remainingSec, { force = false, paused = false, final = false } = {}) {
+        if (!('Notification' in window) || Notification.permission !== 'granted') return;
+        const rem = Math.max(0, Math.round(remainingSec || 0));
+        if (!final && !shouldUpdateRestNotif(this._restNotifLastBucket, rem, force)) return;
+        this._restNotifLastBucket = restNotifBucket(rem);
+        const title = final ? '¡Descanso terminado!' : (paused ? `Descanso en pausa: ${fmtMMSS(rem)}` : `Descanso: ${fmtMMSS(rem)} restantes`);
+        const body = final ? `Siguiente serie de ${this.restExerciseName}` : `${this.restExerciseName} · la cuenta exacta está en la app`;
+        const opts = { tag: REST_NOTIF_TAG, body, silent: !final, requireInteraction: !!final, renotify: false };
+        try {
+            if (navigator.serviceWorker) {
+                const reg = await navigator.serviceWorker.getRegistration();
+                if (reg) { await reg.showNotification(title, opts); return; }
+            }
+        } catch (e) {}
+        // Sin service worker (ZIP como file://): Notification directa.
+        try {
+            if (this._restNotifInstance) { try { this._restNotifInstance.close(); } catch (e) {} }
+            this._restNotifInstance = new Notification(title, opts);
+        } catch (e) {}
+    }
+    // Cierra la notificacion de descanso (al terminar, cancelar o
+    // guardar el entreno): que no quede colgada.
+    async closeRestNotification() {
+        this._restNotifLastBucket = null;
+        try {
+            if (this._restNotifInstance) { try { this._restNotifInstance.close(); } catch (e) {} this._restNotifInstance = null; }
+        } catch (e) {}
+        try {
+            if (navigator.serviceWorker) {
+                const reg = await navigator.serviceWorker.getRegistration();
+                if (reg) {
+                    const list = await reg.getNotifications({ tag: REST_NOTIF_TAG });
+                    list.forEach(n => { try { n.close(); } catch (e) {} });
+                }
+                const ctrl = navigator.serviceWorker.controller;
+                if (ctrl) ctrl.postMessage({ type: 'rest-clear', tag: REST_NOTIF_TAG });
+            }
+        } catch (e) {}
     }
 
     startRestTick() {
         if (this.restInterval) clearInterval(this.restInterval);
         this.restInterval = setInterval(() => {
             this.updateRestTimerUI();
-            if (!this.restPaused && this.restEndTimestamp && computeRestRemaining(this.restEndTimestamp, Date.now(), false, 0) <= 0) {
-                this.finishRestTimer();
+            if (!this.restPaused && this.restEndTimestamp) {
+                const rem = computeRestRemaining(this.restEndTimestamp, Date.now(), false, 0);
+                if (rem <= 0) { this.finishRestTimer(); return; }
+                // RONDA 4.6: la notificacion se actualiza solo al cambiar
+                // de tramo de 5 s (ver showRestNotification).
+                this.showRestNotification(rem);
             }
         }, 250);
     }
@@ -1858,7 +2185,12 @@ class AthleticsApp {
         sfx.playTimerEnd();
         if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
         this.showToast(`⏰ ¡Descanso terminado! Siguiente serie de ${this.restExerciseName}`);
-        try { localStorage.removeItem(this.restTimerKey()); } catch (e) {}
+        // RONDA 4.6: el aviso de fin usa el MISMO tag que la notificacion
+        // de cuenta, asi que la reemplaza (no se cierra antes: el cierre
+        // asincrono podria borrar el aviso final). Es lo fiable, no la
+        // cuenta por segundos de la notificacion.
+        this.showRestNotification(0, { final: true, force: true });
+        this.clearRestTimerKeys();
         // RONDA 4.5: el descanso terminó; el borrador ya no debe guardar
         // su foto o al recargar intentaría restaurar un descanso acabado.
         this.clearDraftRest();
@@ -1898,6 +2230,12 @@ class AthleticsApp {
         this.syncDraftRest();
         this.startRestTick();
         this.requestWakeLock();
+        // RONDA 4.6: al iniciar el primer descanso se ofrece el aviso
+        // (una sola vez, con explicacion); la notificacion arranca con
+        // el tiempo total si el permiso ya estaba concedido.
+        this._restNotifLastBucket = null;
+        this.ensureRestNotificationPermission();
+        this.showRestNotification(sec, { force: true });
     }
 
     updateRestTimerUI() {
@@ -1959,6 +2297,8 @@ class AthleticsApp {
         // descanso en el borrador, no solo su clave propia.
         this.saveDraftNow();
         this.syncDraftRest();
+        // RONDA 4.6: el ajuste se refleja en la notificacion de inmediato.
+        this.showRestNotification(computeRestRemaining(this.restEndTimestamp, Date.now(), this.restPaused, this.restPausedRemaining), { force: true });
     }
 
     toggleRestTimer() {
@@ -1985,6 +2325,11 @@ class AthleticsApp {
         // del descanso en el borrador, no solo su clave propia.
         this.saveDraftNow();
         this.syncDraftRest();
+        // RONDA 4.6: en pausa la notificacion dice "En pausa" con lo que
+        // quedaba; al reanudar vuelve la cuenta (forzada, no espera al
+        // siguiente tramo de 5 s).
+        if (this.restPaused) this.showRestNotification(this.restPausedRemaining, { force: true, paused: true });
+        else { this._restNotifLastBucket = null; this.showRestNotification(this.restRemaining, { force: true }); }
     }
 
     stopRestTimer() {
@@ -1995,7 +2340,10 @@ class AthleticsApp {
         this.restPaused = false;
         this.restPausedRemaining = 0;
         this.releaseWakeLock();
-        try { localStorage.removeItem(this.restTimerKey()); } catch (e) {}
+        this.clearRestTimerKeys();
+        // RONDA 4.6: descanso cancelado a mano: la notificacion se cierra
+        // para que no quede colgada con un tiempo que ya no existe.
+        this.closeRestNotification();
         // RONDA 4.5: el descanso se canceló a mano; si el borrador
         // conservara su foto, al recargar resucitaría un descanso que el
         // usuario ya descartó.
@@ -4394,6 +4742,10 @@ class AthleticsApp {
 
     // RONDA 4: conteos de la pestana Copia de seguridad (PLAN-V4 §3.4).
     renderBackupCounts() {
+        // RONDA 4.6: la marca de version y el estado de los avisos viven
+        // en Copia de seguridad; se refrescan con los conteos.
+        this.updateAppVersionLabel();
+        this.updateRestNotifButton();
         const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
         set('backup-count-especifico', this.data.especifico.length);
         set('backup-count-gym', this.data.gym.length);

@@ -1275,6 +1275,24 @@
                     <input type="file" id="backup-file-input" accept=".json,application/json" class="hidden" onchange="app.importBackupFile(this)">
                 </div>
             </div>
+
+            <!-- RONDA 4.6: marca de version visible y avisos de descanso.
+                 La version es lo que comprueba Victor en su movil: si aqui
+                 no pone v4.6, su movil sigue sirviendo una version vieja
+                 cacheada (ver MEJORA-V2.md, Ronda 4.6). -->
+            <div class="solid-card p-6 space-y-3">
+                <h3 class="font-bold text-base flex items-center gap-2">
+                    <i data-lucide="info" class="w-5 h-5"></i> Versión de la app
+                </h3>
+                <p id="app-version-label" class="text-sm font-black">Athletics Pro v4.6 · 11 dic 2026 · a9e0661</p>
+                <p class="text-xs text-zinc-400 max-w-xl">Si tu móvil muestra una versión anterior, cierra la app del todo y vuelve a abrirla con conexión: el service worker descarga la nueva al arrancar. Si sigue igual, borra los datos del sitio en los ajustes del navegador y vuelve a entrar.</p>
+                <h3 class="font-bold text-base flex items-center gap-2 pt-2">
+                    <i data-lucide="bell" class="w-5 h-5"></i> Avisos de descanso
+                </h3>
+                <p id="rest-notif-state" class="text-xs text-zinc-400 max-w-xl">Avisos sin activar: al iniciar tu primer descanso te preguntaremos si quieres el aviso de fin.</p>
+                <p class="text-xs text-zinc-400 max-w-xl">La notificación muestra el tiempo restante (se actualiza cada 5 segundos; Android no deja actualizarla cada segundo) y avisa cuando termina el descanso, aunque la app esté en segundo plano. La cuenta exacta está siempre en la barra de descanso de la app.</p>
+                <button type="button" onclick="app.requestRestNotificationPermission(true)" class="px-4 py-2.5 min-h-[48px] bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold rounded-lg border border-zinc-700 transition">Activar o revisar avisos de descanso</button>
+            </div>
         </section>
 
     </main>
@@ -1310,9 +1328,37 @@
 
     <script>
         // MEJORA-V2: service worker de cache solo para archivos locales.
+        // RONDA 4.6: al cargar se pide una comprobacion de version nueva
+        // (reg.update) y, si ya habia un SW controlando la pagina y llega
+        // uno nuevo, la pagina recarga UNA vez al tomar el control el
+        // nuevo SW: asi el movil no se queda con el app.js viejo aunque
+        // GitHub ya tenga el nuevo. En la primera instalacion no hay SW
+        // previo, asi que no se recarga.
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js').catch(() => { /* sin conexion offline: la app sigue funcionando online */ });
+                navigator.serviceWorker.register('./sw.js').then((reg) => {
+                    try { reg.update(); } catch (e) {}
+                    if (reg) {
+                        reg.addEventListener('updatefound', () => {
+                            const nw = reg.installing;
+                            if (nw) nw.addEventListener('statechange', () => {
+                                if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+                                    try { nw.postMessage({ type: 'skip-waiting' }); } catch (e) {}
+                                }
+                            });
+                        });
+                    }
+                }).catch(() => { /* sin conexion offline: la app sigue funcionando online */ });
+                let swReloaded = false;
+                // ¿Habia ya un SW controlando esta pagina al cargar? Si
+                // no lo habia (primera instalacion), el controllerchange
+                // del primer SW NO debe recargar la pagina.
+                const hadController = !!navigator.serviceWorker.controller;
+                navigator.serviceWorker.addEventListener('controllerchange', () => {
+                    if (!hadController || swReloaded) return;
+                    swReloaded = true;
+                    window.location.reload();
+                });
             });
         }
     </script>
