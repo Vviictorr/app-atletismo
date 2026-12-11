@@ -794,3 +794,40 @@ Junta todas las mejoras pendientes en una sola entrega, sin quitar nada.
 - ¿Subo la rama `mejora-v4.1-rangos-por-ejercicio` (ya con la 4.3 dentro) a GitHub como rama de prueba, o prefiere una vista previa aquí primero?
 - ¿Le parece bien el donut de días activos como "objetivo semanal", o prefiere otra medida (volumen vs. semana anterior)?
 - ¿Modal de confirmación destructiva ya cubierto; queda algo que aún use `prompt()` que haya visto en la app?
+
+## Ronda 4.4 — recarga en pleno entreno (2026-12-11, rama `mejora-v4.4-recarga-entreno`, sin push)
+
+**Qué fallaba exactamente (con la causa)**
+1. Si recargaba en pleno entreno con ejercicios añadidos pero sin ninguna serie rellenada, lo perdía todo: `collectGymDraft()` solo guardaba si había alguna serie con kg/reps/tiempo > 0 o un nombre. Añadir ejercicios sin rellenar no contaba como "datos".
+2. El guardado era con debounce de 400 ms y no había guardado al recargar/cerrar: una recarga rápida perdía los últimos cambios.
+3. Al recargar, la app siempre arrancaba en Inicio: el aviso de borrador vive en Gimnasio y exige pulsar "Continuar" a mano, así que Víctor ni lo veía.
+4. Si tras recargar pulsaba "Empezar" pensando en continuar, `startGymWorkout()` borraba el borrador viejo sin avisar (bug 9 de la 4.1).
+5. Un borrador guardado como `:anon` (antes de iniciar sesión) quedaba huérfano: el fallback solo miraba la clave global sin sufijo, no `:anon`.
+6. `switchTab()` no persistía la pestaña ni la sub-vista de Gimnasio, así que al recargar siempre caía en Inicio.
+
+**Qué se cambió (solo `app.js`, +169/−22)**
+- El borrador se guarda aunque el entreno lleve solo ejercicios añadidos sin series rellenadas (`shouldSaveGymDraft`: basta entreno activo + al menos una tarjeta de ejercicio o un nombre). Matiz: la tarjeta por defecto al empezar ya trae un ejercicio elegido, así que pulsar "Empezar" ya es intención de entrenar; ese entreno vacío se restaura con su reloj en marcha y se descarta con un toque ("Cancelar").
+- Guardado síncrono en `beforeunload`, `pagehide` y cuando la página pasa a oculta (`visibilitychange`), además del debounce de 400 ms de siempre.
+- Restauración AUTOMÁTICA al iniciar sesión (`restoreNavState`): si hay borrador válido y reciente, la app aterriza directamente en Gimnasio > Entrenar con el entreno tal cual (ejercicios, series hechas y pendientes, reloj de sesión desde su hora de inicio, descanso activo o pausado) y un toast "Entreno recuperado donde lo dejaste". Se descarta desde "Cancelar entreno" (modal de confirmación) o desde el banner si no se restaura.
+- Navegación persistida en localStorage por usuario (`athleticsPro_navState_v1:<uid>`): pestaña actual y sub-vista de Gimnasio se guardan en `switchTab()`/`switchGymView()` y se restauran al arrancar. Sin borrador, vuelve a la pestaña donde estaba; con borrador, manda a Gimnasio > Entrenar aunque estuviera en otra pestaña.
+- `startGymWorkout()` con borrador pendiente ya no borra en silencio: pregunta con modal ("Empezar uno nuevo" lo descarta; "Cancelar" sigue con el entreno anterior).
+- Migración de claves de borrador: al buscar se miran en orden la clave del usuario, `:anon` y la global legada, y el borrador encontrado se migra a la clave del usuario; las otras claves se limpian para que un duplicado obsoleto no resucite. `clearGymDraft()` borra las tres claves.
+- Dos trampas nuevas que se cazaron al hacerlo: (a) `saveDraftNow()` borraba el borrador pendiente si se recargaba antes de pulsar "Continuar" (al no haber entreno activo, `collectGymDraft()` devolvía null y lo eliminaba) y también lo borraría al editar una sesión guardada; ahora no toca el almacenamiento si no hay entreno en curso o si se está editando. (b) El orden de arranque ya era seguro: `renderAll()` no toca el formulario de gimnasio, y `resetGymFormToDefault()` corre antes de `restoreNavState()`, que reconstruye el formulario desde el borrador.
+- Descanso expirado con la app cerrada: al restaurar, ya no desaparece en silencio; avisa con un toast (bug 10 de la 4.1). Una serie de tiempo en marcha al recargar conserva su tiempo acumulado en `tiempoSeg` (el cronómetro queda parado en ese tiempo; se puede reanudar con el botón de la serie).
+
+**Qué se conservó (verificado con grep)**
+- Las 5 gráficas, círculo de porcentajes, botón "Nuevo Ejercicio", editar registros, copia de seguridad JSON completa y parcial (`exportBackup`, `mergeBackupSections`), buscadores, resumen semanal, service worker, ejercicios de tiempo, descanso por hora de fin, rangos por ejercicio (v4.2), PRs, Top Global, Arcade, plantillas de específico y "Verificar 1RM" (v4.3).
+- Datos: `firebaseConfig` sin cambios en el diff (0 líneas), colección `atletismo_users` sin tocar; borrador y navegación solo en localStorage, nunca en Firestore.
+
+**Archivos tocados**
+- `app.js` (+169/−22 en la ronda), `MEJORA-V2.md` (esta sección). `Index.html` no necesitó cambios: el banner de borrador queda como vía manual de reserva ("Continuar entreno" / "Descartar").
+
+**Pruebas**
+- `node --check app.js` y `sw.js`: OK. Servidor local: Index.html, app.js, styles.css, manifest.json y sw.js dan 200.
+- IDs: 157 usados en JS, solo falta `btn-cancel-edit` (creado por JS al editar, como en rondas anteriores). 37 `onclick="app.*"` resuelven todos.
+- Lógica pura en Node (`/tmp/test44.mjs`, funciones extraídas del `app.js` real): **31 comprobaciones, 31 pasadas** — se guarda el borrador con ejercicios sin series (el fallo principal), no se guarda sin entreno activo ni editando, migración `:anon`/global (usuario gana, otro usuario se rechaza, caducado > 48 h se rechaza, exactamente 48 h no caduca, JSON roto se salta), arranque con borrador → Gimnasio/Entrenar, sin borrador → pestaña y sub-vista guardadas (Tests, Rangos, Historial), nada guardado → Inicio, y supervivencia del reloj (30 min transcurridos) y del descanso (45 s restantes, pausado con 37 s, expirado detectado).
+- No probado: inicio de sesión real ni guardado en Firestore (sin credenciales), ni recarga real en un móvil (sin navegador en este entorno). La restauración automática, el aviso al pulsar "Empezar" con borrador pendiente y la vuelta a la pestaña anterior están pendientes de prueba manual por Víctor.
+
+**Pendiente de decisión de Víctor**
+- ¿Subo la rama `mejora-v4.4-recarga-entreno` a GitHub como rama de prueba, o prefiere una vista previa aquí primero?
+- Si al recargar le restaura un entreno vacío (solo pulsó "Empezar" y no hizo nada), ¿le parece bien que vuelva a él con el reloj en marcha, o prefiere que un entreno sin ninguna serie hecha no se restaure?
