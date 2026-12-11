@@ -908,3 +908,13 @@ Víctor probó la 4.4 y dijo: al recargar le salía lo de "continuar entreno" (e
 **Pendiente de decisión de Víctor**
 - ¿Subo la rama `mejora-v4.6-descanso-siempre-visible` a GitHub como rama de prueba, o prefiere fusionar todo a `main` (4.4 + 4.5 + 4.6) para que le llegue a la app instalada? Sin fusionar (o sin probar el ZIP de esta rama), su móvil seguirá sirviendo `main` y no verá ninguno de estos cambios.
 - Sigue abierta desde la 4.4: si al recargar le restaura un entreno vacío (solo pulsó "Empezar" y no hizo nada), ¿le parece bien que vuelva a él con el reloj en marcha, o prefiere que un entreno sin ninguna serie hecha no se restaure?
+
+## Ronda 4.7 — el enlace de GitHub Pages ya no da 404
+
+**Causa:** el archivo se llamaba `Index.html` con I mayúscula. GitHub Pages, al pedir `https://vviictorr.github.io/app-atletismo/`, busca `index.html` en minúscula y, como no lo encuentra, devuelve 404. Solo funcionaba escribiendo `/Index.html` a mano.
+
+**Cambio:** renombrado a `index.html` (minúscula) con `git mv`, y actualizadas todas las referencias funcionales: `manifest.json` (`start_url` e `id`), `sw.js` (`LOCAL_FILES`, fallback de navegación y `openWindow`). Sin tocar nada de la app: ni Firebase, ni datos, ni funciones. Caché del service worker subida a `athletics-pro-v4-7` y marca de versión a `v4.7 · 11 dic 2026`, como manda la regla de cada ronda.
+
+**Archivos tocados:** `index.html` (renombrado desde `Index.html`), `manifest.json`, `sw.js`, `app.js` (solo `APP_VERSION`), `MEJORA-V2.md` (esta sección).
+
+**Pruebas:** `node --check app.js` y `sw.js` OK; servidor local: `/` (raíz) da 200 sirviendo `index.html`, `/index.html` 200, `app.js`/`styles.css`/`sw.js`/`manifest.json` 200. No probado: Pages en vivo hasta fusionar a `main` (Pages sirve `main`).

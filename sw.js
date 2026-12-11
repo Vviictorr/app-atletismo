@@ -11,8 +11,8 @@
    Cache SOLO de los archivos locales de la app. Firebase, los CDN
    (Tailwind, Chart.js, Lucide, Google Fonts) y cualquier otra peticion
    pasan siempre por la red: nunca se cachea autenticacion ni datos. */
-const CACHE = 'athletics-pro-v4-6';
-const LOCAL_FILES = ['./Index.html', './app.js', './styles.css', './manifest.json'];
+const CACHE = 'athletics-pro-v4-7';
+const LOCAL_FILES = ['./index.html', './app.js', './styles.css', './manifest.json'];
 const REST_NOTIF_TAG = 'athletics-pro-rest';
 
 self.addEventListener('install', (event) => {
@@ -48,7 +48,7 @@ self.addEventListener('fetch', (event) => {
     if (event.request.method !== 'GET') return;
     const url = new URL(event.request.url);
     if (event.request.mode === 'navigate') {
-        event.respondWith(networkFirst(event.request, './Index.html').catch(() => caches.match('./Index.html')));
+        event.respondWith(networkFirst(event.request, './index.html').catch(() => caches.match('./index.html')));
         return;
     }
     const isLocal = url.origin === self.location.origin &&
@@ -94,7 +94,7 @@ self.addEventListener('notificationclick', (event) => {
         for (const client of list) {
             if ('focus' in client) return client.focus();
         }
-        return clients.openWindow('./Index.html');
+        return clients.openWindow('./index.html');
     }));
 });
 
