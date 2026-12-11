@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.7 · 11 dic 2026';
+const APP_VERSION = 'v4.8 · 11 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza como mucho cada 5 s (Android
 // limita la frecuencia y el SW no puede contar cada segundo de forma
@@ -978,7 +978,14 @@ class AthleticsApp {
             this.deferredPrompt = e;
             document.getElementById('btn-install-pwa')?.classList.remove('hidden');
             document.getElementById('btn-install-pwa')?.classList.add('flex');
+            this.updateInstallState();
         });
+        window.addEventListener('appinstalled', () => {
+            this.deferredPrompt = null;
+            document.getElementById('btn-install-pwa')?.classList.add('hidden');
+            this.updateInstallState();
+        });
+        this.updateInstallState();
 
         onAuthStateChanged(auth, async (user) => {
             if (user) {
@@ -3398,13 +3405,46 @@ class AthleticsApp {
         if (activeDaysEl) activeDaysEl.textContent = `${activeDaysCount} días`;
     }
 
-    installPWA() {
+    // RONDA 4.8: instalacion como app independiente (sin barra del
+    // navegador). El boton de Copia de seguridad esta siempre visible:
+    // si el navegador ofrece el instalador se lanza; si no, se explica
+    // como hacerlo y por que un acceso directo viejo abre en Brave.
+    isStandaloneApp() {
+        return window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    }
+    updateInstallState() {
+        const el = document.getElementById('install-state');
+        const btn = document.getElementById('btn-install-app-card');
+        if (!el) return;
+        if (this.isStandaloneApp()) {
+            el.textContent = 'Ya estás dentro de la app instalada: se abre sola, sin barra del navegador.';
+            if (btn) btn.textContent = 'App instalada';
+        } else if (this.deferredPrompt) {
+            el.textContent = 'Este navegador permite instalarla como app independiente. Pulsa «Instalar app».';
+            if (btn) btn.textContent = 'Instalar app';
+        } else {
+            el.textContent = 'Si al tocar el icono se abre dentro de Brave o de otro navegador, tienes un acceso directo viejo: bórralo y vuelve a instalarla con «Instalar app» del menú del navegador, no con «Añadir a pantalla de inicio».';
+            if (btn) btn.textContent = 'Instalar app';
+        }
+    }
+    async installPWA() {
+        if (this.isStandaloneApp()) { this.updateInstallState(); return; }
         if (this.deferredPrompt) {
-            this.deferredPrompt.prompt();
-            this.deferredPrompt.userChoice.then((choiceResult) => {
-                if (choiceResult.outcome === 'accepted') document.getElementById('btn-install-pwa')?.classList.add('hidden');
-                this.deferredPrompt = null;
-            });
+            const promptEvent = this.deferredPrompt;
+            this.deferredPrompt = null;
+            promptEvent.prompt();
+            const choiceResult = await promptEvent.userChoice.catch(() => null);
+            if (choiceResult?.outcome === 'accepted') document.getElementById('btn-install-pwa')?.classList.add('hidden');
+            this.updateInstallState();
+            return;
+        }
+        const msg = location.protocol === 'file:'
+            ? 'Estás abriendo Athletics Pro desde el archivo local del ZIP, y desde un archivo local el navegador no puede instalarla.\n\nAbre el enlace web en Chrome, borra el acceso directo viejo si lo tienes, y elige «Instalar app» en el menú del navegador. No elijas «Añadir a pantalla de inicio», porque eso solo crea un acceso directo que sigue abriéndose en el navegador.'
+            : 'Este navegador no ha ofrecido el instalador automático.\n\nBorra el acceso directo viejo de la pantalla de inicio, abre el menú del navegador (los tres puntos) y elige «Instalar app». No elijas «Añadir a pantalla de inicio», porque eso solo crea un acceso directo que sigue abriéndose en Brave o en el navegador que uses, con su barra. Si Brave te sigue enseñando su interfaz, prueba a instalarla desde Chrome.';
+        if (typeof this.showConfirm === 'function') {
+            await this.showConfirm({ title: 'Instalar como app', message: msg, confirmText: 'Entendido', cancelText: 'Cerrar' }).catch(() => {});
+        } else {
+            this.showToast(msg, 'info');
         }
     }
 

@@ -918,3 +918,11 @@ Víctor probó la 4.4 y dijo: al recargar le salía lo de "continuar entreno" (e
 **Archivos tocados:** `index.html` (renombrado desde `Index.html`), `manifest.json`, `sw.js`, `app.js` (solo `APP_VERSION`), `MEJORA-V2.md` (esta sección).
 
 **Pruebas:** `node --check app.js` y `sw.js` OK; servidor local: `/` (raíz) da 200 sirviendo `index.html`, `/index.html` 200, `app.js`/`styles.css`/`sw.js`/`manifest.json` 200. No probado: Pages en vivo hasta fusionar a `main` (Pages sirve `main`).
+
+## Ronda 4.8 — instalación como app independiente (preparada, sin subir)
+
+**Motivo:** Víctor señaló en BingeTracker que al instalarla se le abría dentro de Brave. Al revisar Athletics Pro por la misma trampa, el manifiesto solo declaraba un icono SVG incrustado como data URI, en un único tamaño 512 y con `purpose: "any maskable"` combinado, y el botón de instalar solo aparecía si el navegador ofrecía el instalador; si no, no había explicación dentro de la app.
+
+**Cambio:** icono real `icon.svg` (fondo oscuro, rayo voltio con margen), manifiesto completo (`display_override` standalone, descripción, idioma, orientación y categorías) con iconos 192 y 512 `any` más 512 `maskable` por separado, tarjeta «Instalar como app» siempre visible en Copia de seguridad con estado (ya instalada / instalador disponible / acceso directo viejo que abre en el navegador) y explicación de borrar el acceso viejo y usar «Instalar app», no «Añadir a pantalla de inicio». Caché `athletics-pro-v4-8`, marca `v4.8 · 11 dic 2026`, `icon.svg` en la precarga del service worker. Sin tocar Firebase ni datos.
+
+**Pruebas:** `node --check app.js` y `sw.js` OK, manifiesto JSON válido, servidor local 200 en `/`, `index.html`, `app.js`, `styles.css`, `sw.js`, `manifest.json` e `icon.svg`. No probado: instalación real en Android (pendiente de Víctor tras fusionar y reinstalar).

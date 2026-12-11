@@ -9,10 +9,11 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%235da400' stroke='%235da400' stroke-width='1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13 2L3 14h9l-1 8 10-12h-9l1-8z'/%3E%3C/svg%3E">
-    <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%235da400'%3E%3Cpath d='M13 2L3 14h9l-1 8 10-12h-9l1-8z'/%3E%3C/svg%3E">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='114' fill='%23f59e0b'/><path fill='%23000000' d='M286 54 118 292h104l-28 166 190-252H272z'/></svg>">
+    <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='114' fill='%23f59e0b'/><path fill='%23000000' d='M286 54 118 292h104l-28 166 190-252H272z'/></svg>">
     
     <link rel="manifest" href="manifest.json">
+    <link rel="icon" href="icon.svg" type="image/svg+xml">
     
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -1284,7 +1285,7 @@
                 <h3 class="font-bold text-base flex items-center gap-2">
                     <i data-lucide="info" class="w-5 h-5"></i> Versión de la app
                 </h3>
-                <p id="app-version-label" class="text-sm font-black">Athletics Pro v4.7 · 11 dic 2026</p>
+                <p id="app-version-label" class="text-sm font-black">Athletics Pro v4.8 · 11 dic 2026</p>
                 <p class="text-xs text-zinc-400 max-w-xl">Si tu móvil muestra una versión anterior, cierra la app del todo y vuelve a abrirla con conexión: el service worker descarga la nueva al arrancar. Si sigue igual, borra los datos del sitio en los ajustes del navegador y vuelve a entrar.</p>
                 <h3 class="font-bold text-base flex items-center gap-2 pt-2">
                     <i data-lucide="bell" class="w-5 h-5"></i> Avisos de descanso
@@ -1292,6 +1293,11 @@
                 <p id="rest-notif-state" class="text-xs text-zinc-400 max-w-xl">Avisos sin activar: al iniciar tu primer descanso te preguntaremos si quieres el aviso de fin.</p>
                 <p class="text-xs text-zinc-400 max-w-xl">La notificación muestra el tiempo restante (se actualiza cada 5 segundos; Android no deja actualizarla cada segundo) y avisa cuando termina el descanso, aunque la app esté en segundo plano. La cuenta exacta está siempre en la barra de descanso de la app.</p>
                 <button type="button" onclick="app.requestRestNotificationPermission(true)" class="px-4 py-2.5 min-h-[48px] bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold rounded-lg border border-zinc-700 transition">Activar o revisar avisos de descanso</button>
+                <h3 class="font-bold text-base flex items-center gap-2 pt-2">
+                    <i data-lucide="download-cloud" class="w-5 h-5"></i> Instalar como app
+                </h3>
+                <p id="install-state" class="text-xs text-zinc-400 max-w-xl">Si al tocar el icono se abre dentro de Brave o de otro navegador, tienes un acceso directo viejo: bórralo y vuelve a instalarla con «Instalar app», no con «Añadir a pantalla de inicio».</p>
+                <button type="button" id="btn-install-app-card" onclick="app.installPWA()" class="px-4 py-2.5 min-h-[48px] bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold rounded-lg border border-zinc-700 transition">Instalar app</button>
             </div>
         </section>
 
