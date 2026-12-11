@@ -11,7 +11,7 @@
    Cache SOLO de los archivos locales de la app. Firebase, los CDN
    (Tailwind, Chart.js, Lucide, Google Fonts) y cualquier otra peticion
    pasan siempre por la red: nunca se cachea autenticacion ni datos. */
-const CACHE = 'athletics-pro-v4-8';
+const CACHE = 'athletics-pro-v4-9';
 const LOCAL_FILES = ['./index.html', './app.js', './styles.css', './manifest.json', './icon.svg'];
 const REST_NOTIF_TAG = 'athletics-pro-rest';
 

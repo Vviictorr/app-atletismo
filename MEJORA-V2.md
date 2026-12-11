@@ -926,3 +926,10 @@ Víctor probó la 4.4 y dijo: al recargar le salía lo de "continuar entreno" (e
 **Cambio:** icono real `icon.svg` (fondo oscuro, rayo voltio con margen), manifiesto completo (`display_override` standalone, descripción, idioma, orientación y categorías) con iconos 192 y 512 `any` más 512 `maskable` por separado, tarjeta «Instalar como app» siempre visible en Copia de seguridad con estado (ya instalada / instalador disponible / acceso directo viejo que abre en el navegador) y explicación de borrar el acceso viejo y usar «Instalar app», no «Añadir a pantalla de inicio». Caché `athletics-pro-v4-8`, marca `v4.8 · 11 dic 2026`, `icon.svg` en la precarga del service worker. Sin tocar Firebase ni datos.
 
 **Pruebas:** `node --check app.js` y `sw.js` OK, manifiesto JSON válido, servidor local 200 en `/`, `index.html`, `app.js`, `styles.css`, `sw.js`, `manifest.json` e `icon.svg`. No probado: instalación real en Android (pendiente de Víctor tras fusionar y reinstalar).
+
+## Ronda 4.9 — icono igual que el de dentro de la app
+
+- Icono de escritorio (móvil y ordenador) y de pestaña del navegador: cuadrado verde lima redondeado (`#8fd31e`, muestreado de la captura de Víctor) con el rayo negro, el mismo que se ve arriba a la izquierda dentro de la app. Sustituye al cuadrado ámbar de la 4.8.
+- `icon.svg` y los favicon/apple-touch-icon en línea actualizados con el mismo diseño.
+- Caché `athletics-pro-v4-9` y marca visible v4.9, como manda la regla de cada ronda.
+- Para ver el icono nuevo en el escritorio hay que borrar el acceso/instalación vieja y volver a instalar con «Instalar app»; el icono ya instalado no se actualiza solo.
