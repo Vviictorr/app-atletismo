@@ -158,6 +158,73 @@
         </div>
     </div>
 
+    <!-- RONDA 4.3: MODAL DE CONFIRMACIÓN GENÉRICO (sustituye confirm()). -->
+    <div id="confirm-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm hidden p-4" role="dialog" aria-modal="true" aria-label="Confirmar acción">
+        <div class="solid-card p-6 w-full max-w-md shadow-2xl">
+            <h3 id="confirm-title" class="text-lg font-black mb-2">¿Seguro?</h3>
+            <p id="confirm-message" class="text-sm text-zinc-400 mb-5 whitespace-pre-line"></p>
+            <div class="flex gap-2.5">
+                <button type="button" onclick="app.closeConfirm(false)" class="flex-1 py-2.5 px-4 min-h-[48px] bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold rounded-xl border border-zinc-700 transition">Cancelar</button>
+                <button type="button" id="confirm-confirm-btn" onclick="app.closeConfirm(true)" class="flex-1 py-2.5 px-4 min-h-[48px] bg-amber-500 hover:bg-amber-400 text-black text-xs font-black rounded-xl transition">Confirmar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- RONDA 4.3: MODAL EDITAR 1RM MANUAL (sustituye prompt()). -->
+    <div id="rm-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm hidden p-4" role="dialog" aria-modal="true" aria-label="Editar 1RM manual">
+        <div class="solid-card p-6 w-full max-w-md shadow-2xl">
+            <h3 class="text-lg font-black mb-1">Editar 1RM manual</h3>
+            <p class="text-xs text-zinc-400 mb-4">Ejercicio: <span id="rm-modal-exercise" class="text-white font-bold"></span>. Este valor se guarda como 1RM manual y no se pierde al editar o borrar sesiones.</p>
+            <form onsubmit="event.preventDefault(); app.submitRmModal();" class="space-y-4">
+                <div>
+                    <label for="rm-value" class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">1RM manual (kg)</label>
+                    <input type="number" step="0.5" id="rm-value" required class="w-full px-4 py-2.5">
+                </div>
+                <div class="flex gap-2.5">
+                    <button type="button" onclick="app.closeRmModal()" class="flex-1 py-2.5 px-4 min-h-[48px] bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold rounded-xl border border-zinc-700 transition">Cancelar</button>
+                    <button type="button" id="rm-clear-btn" onclick="app.clearManualRm()" class="flex-1 py-2.5 px-4 min-h-[48px] bg-zinc-800 hover:bg-zinc-700 text-red-400 text-xs font-bold rounded-xl border border-zinc-700 transition hidden">Quitar manual</button>
+                    <button type="submit" class="btn-primary flex-1 py-2.5 px-4 text-xs transition">Guardar 1RM</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- RONDA 4.3: MODAL CAMBIAR NOMBRE DE USUARIO (sustituye prompt()). -->
+    <div id="username-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm hidden p-4" role="dialog" aria-modal="true" aria-label="Cambiar nombre de usuario">
+        <div class="solid-card p-6 w-full max-w-md shadow-2xl">
+            <h3 class="text-lg font-black mb-1">Cambiar nombre de usuario</h3>
+            <p class="text-xs text-zinc-400 mb-4">Es el nombre público que se ve en el ranking.</p>
+            <form onsubmit="event.preventDefault(); app.submitUsernameModal();" class="space-y-4">
+                <div>
+                    <label for="username-value" class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Nombre de usuario</label>
+                    <input type="text" id="username-value" required class="w-full px-4 py-2.5">
+                </div>
+                <div class="flex gap-2.5">
+                    <button type="button" onclick="app.closeUsernameModal()" class="flex-1 py-2.5 px-4 min-h-[48px] bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold rounded-xl border border-zinc-700 transition">Cancelar</button>
+                    <button type="submit" class="btn-primary flex-1 py-2.5 px-4 text-xs transition">Guardar nombre</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- RONDA 4.3: MODAL GUARDAR RUTINA (sustituye prompt()). -->
+    <div id="routine-modal" class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm hidden p-4" role="dialog" aria-modal="true" aria-label="Guardar rutina">
+        <div class="solid-card p-6 w-full max-w-md shadow-2xl">
+            <h3 class="text-lg font-black mb-1">Guardar rutina</h3>
+            <p class="text-xs text-zinc-400 mb-4">Guarda el entreno actual como plantilla para cargarlo otro día.</p>
+            <form onsubmit="event.preventDefault(); app.submitRoutineModal();" class="space-y-4">
+                <div>
+                    <label for="routine-name" class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Nombre de la rutina</label>
+                    <input type="text" id="routine-name" placeholder="Ej: Fuerza Máxima Tren Inferior" required class="w-full px-4 py-2.5">
+                </div>
+                <div class="flex gap-2.5">
+                    <button type="button" onclick="app.closeRoutineModal()" class="flex-1 py-2.5 px-4 min-h-[48px] bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold rounded-xl border border-zinc-700 transition">Cancelar</button>
+                    <button type="submit" class="btn-primary flex-1 py-2.5 px-4 text-xs transition">Guardar rutina</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- RONDA 4.1: PICKER DE EJERCICIOS (hoja inferior; en escritorio, modal centrado). -->
     <div id="exercise-picker-sheet" class="hidden fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Elegir ejercicio">
         <div class="absolute inset-0 bg-black/60" onclick="app.closeExercisePicker()"></div>
@@ -426,17 +493,83 @@
                             <input type="date" id="esp-fecha" required class="w-full px-4 py-2">
                         </div>
                         <div>
-                            <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Disciplina / Enfoque</label>
-                            <input type="text" id="esp-disciplina" placeholder="Ej: Velocidad, Saltos, Fondo..." required class="w-full px-4 py-2">
+                            <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Disciplina</label>
+                            <select id="esp-disciplina" required class="w-full px-4 py-2" onchange="app.onEspDisciplinaChange()">
+                                <option value="Jabalina" selected>Jabalina</option>
+                                <option value="Velocidad">Velocidad</option>
+                                <option value="Saltos">Saltos</option>
+                                <option value="Lanzamientos">Lanzamientos</option>
+                                <option value="Fondo">Fondo</option>
+                                <option value="Fuerza">Fuerza</option>
+                                <option value="Técnica general">Técnica general</option>
+                                <option value="Otra">Otra…</option>
+                            </select>
+                            <input type="text" id="esp-disciplina-otra" placeholder="¿Qué disciplina?" class="w-full px-4 py-2 mt-2 hidden">
                         </div>
                         <div>
                             <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">RPE / Sensaciones (1-10)</label>
                             <input type="number" id="esp-rpe" min="1" max="10" value="8" required class="w-full px-4 py-2">
                         </div>
                     </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <div>
+                            <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Tipo de sesión</label>
+                            <select id="esp-tipo" class="w-full px-4 py-2">
+                                <option value="" selected>Sin especificar</option>
+                                <option value="Técnica">Técnica</option>
+                                <option value="Fuerza">Fuerza</option>
+                                <option value="Velocidad">Velocidad</option>
+                                <option value="Resistencia">Resistencia</option>
+                                <option value="Competición / Simulación">Competición / Simulación</option>
+                                <option value="Recuperación">Recuperación</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Duración (min)</label>
+                            <input type="number" id="esp-duracion" min="1" max="600" placeholder="Ej: 90" class="w-full px-4 py-2">
+                        </div>
+                        <div>
+                            <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Foco técnico</label>
+                            <input type="text" id="esp-foco" placeholder="Ej: bloqueo, ritmo de carrera…" class="w-full px-4 py-2">
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Viento (si aplica)</label>
+                            <input type="text" id="esp-viento" placeholder="Ej: +1.5 m/s" class="w-full px-4 py-2">
+                        </div>
+                        <div>
+                            <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Clima</label>
+                            <input type="text" id="esp-clima" placeholder="Ej: sol, 22 °C" class="w-full px-4 py-2">
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap items-end gap-2">
+                        <div class="flex-1 min-w-[200px]">
+                            <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Plantilla por disciplina</label>
+                            <select id="esp-plantilla" class="w-full px-4 py-2">
+                                <option value="" selected>Sin plantilla</option>
+                                <option value="Jabalina">Jabalina</option>
+                                <option value="Velocidad">Velocidad</option>
+                                <option value="Saltos">Saltos</option>
+                                <option value="Lanzamientos">Lanzamientos</option>
+                                <option value="Fondo">Fondo</option>
+                                <option value="Fuerza">Fuerza</option>
+                            </select>
+                        </div>
+                        <button type="button" onclick="app.applyEspTemplate()" class="px-4 py-2.5 min-h-[44px] bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold rounded-lg border border-zinc-700 transition">Cargar plantilla</button>
+                        <button type="button" onclick="app.repeatLastEspSession()" class="px-4 py-2.5 min-h-[44px] bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold rounded-lg border border-zinc-700 transition">Repetir última sesión</button>
+                    </div>
                     <div>
-                        <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Estructura del Entrenamiento</label>
-                        <textarea id="esp-contenido" rows="3" placeholder="Ej: Calentamiento, 5x60m lanzados..." required class="w-full px-4 py-2"></textarea>
+                        <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Calentamiento</label>
+                        <textarea id="esp-calentamiento" rows="2" placeholder="Ej: 10 min trote + movilidad + 4 progresivos…" class="w-full px-4 py-2"></textarea>
+                    </div>
+                    <div>
+                        <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Parte principal</label>
+                        <textarea id="esp-principal" rows="3" placeholder="Ej: 6x lanzamientos técnicos al 80% + 4x lanzamientos completos…" required class="w-full px-4 py-2"></textarea>
+                    </div>
+                    <div>
+                        <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Vuelta a la calma</label>
+                        <textarea id="esp-vuelta" rows="2" placeholder="Ej: trote suave 5 min + estiramientos…" class="w-full px-4 py-2"></textarea>
                     </div>
                     <div>
                         <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Notas Técnicas</label>
@@ -448,6 +581,18 @@
 
             <div class="solid-card p-6">
                 <h3 class="font-bold text-base mb-4 text-white flex items-center gap-2"><i data-lucide="history" class="w-5 h-5 text-zinc-400"></i> Historial Específico</h3>
+                <div id="esp-stats" class="grid grid-cols-3 gap-2 mb-4 text-center"></div>
+                <div class="flex flex-wrap gap-2 mb-3">
+                    <select id="filter-esp-disciplina" onchange="app.setEspFilterDisc(this.value)" aria-label="Filtrar por disciplina" class="flex-1 min-w-[140px] px-3 py-2 text-sm">
+                        <option value="todas">Todas las disciplinas</option>
+                    </select>
+                    <select id="filter-esp-semana" onchange="app.setEspFilterWeek(this.value)" aria-label="Filtrar por semana" class="flex-1 min-w-[140px] px-3 py-2 text-sm">
+                        <option value="todas">Todas las semanas</option>
+                        <option value="esta">Esta semana</option>
+                        <option value="pasada">Semana pasada</option>
+                        <option value="4">Últimas 4 semanas</option>
+                    </select>
+                </div>
                 <input type="search" id="filter-especifico" oninput="app.setFilter('especifico', this.value)" placeholder="Buscar por disciplina, contenido o fecha…" aria-label="Buscar en historial específico" class="w-full px-4 py-2 mb-4 text-sm">
                 <div id="lista-especifico" class="space-y-3"></div>
             </div>
@@ -662,6 +807,7 @@
                 <div class="solid-card p-6">
                     <div class="flex justify-between items-center mb-3">
                         <h2 class="text-base font-bold text-amber-500 flex items-center gap-2"><i data-lucide="settings-2" class="w-5 h-5"></i> 1RM Base Registrados</h2>
+                        <button type="button" onclick="app.openVerify1RM()" class="px-3 py-2 min-h-[44px] bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 text-xs font-bold rounded-lg border border-amber-500/30 transition shrink-0">✓ Verificar 1RM real</button>
                     </div>
                     <p class="text-[11px] text-zinc-400 mb-4">Se actualizan solos al superar tu marca o puedes editarlos manualmente.</p>
                     <div id="rm-config-list" class="space-y-2 max-h-80 overflow-y-auto pr-1"></div>
@@ -808,12 +954,13 @@
                         <h2 class="text-lg font-bold text-amber-500 flex items-center gap-2"><i data-lucide="clipboard-check" class="w-5 h-5"></i> Registrar Nuevo Test</h2>
                     </div>
                     <div class="flex bg-[#0b0b0c] p-1 rounded-lg border border-zinc-800">
-                        <button type="button" onclick="app.setTestType('gimnasio')" id="btn-tipo-gym" class="px-5 py-1.5 min-h-[44px] rounded-md text-xs font-bold transition bg-amber-500 text-black">Test Fuerza (1RM)</button>
-                        <button type="button" onclick="app.setTestType('lanzamientos')" id="btn-tipo-lanz" class="px-5 py-1.5 min-h-[44px] rounded-md text-xs font-bold transition text-zinc-400 hover:text-white">10 Lanzamientos / Campo</button>
+                        <button type="button" onclick="app.setTestType('lanzamientos')" id="btn-tipo-lanz" class="px-5 py-1.5 min-h-[44px] rounded-md text-xs font-bold transition bg-amber-500 text-black">Campo / Lanzamientos</button>
+                        <button type="button" onclick="app.setTestType('gimnasio')" id="btn-tipo-gym" class="px-5 py-1.5 min-h-[44px] rounded-md text-xs font-bold transition text-zinc-400 hover:text-white">Verificar 1RM real</button>
                     </div>
                 </div>
 
-                <form id="form-test-gym" class="space-y-5">
+                <p class="text-xs text-zinc-400 -mt-2 mb-4">Tu 1RM estimado ya se actualiza solo desde tus mejores series de gimnasio y se ve en Rangos. Aquí solo se registra un máximo levantado de verdad: ese 1RM queda marcado como verificado y actualiza tu 1RM base.</p>
+                <form id="form-test-gym" class="space-y-5 hidden">
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                         <div>
                             <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Fecha</label>
@@ -828,19 +975,25 @@
                             </div>
                         </div>
                         <div>
-                            <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Peso Utilizado (kg)</label>
+                            <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Peso levantado (kg) — 1 repetición máxima</label>
                             <input type="number" step="0.5" id="test-gym-peso" required class="w-full px-4 py-2">
                         </div>
                     </div>
-                    <div>
-                        <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Repeticiones al Fallo Sin Descanso</label>
-                        <input type="number" id="test-gym-reps" required class="w-full px-4 py-2">
-                        <p class="text-[11px] text-zinc-500 mt-1.5 flex items-center gap-1"><i data-lucide="info" class="w-3 h-3"></i> Estimación Epley: Peso × (1 + 0.0333 × Reps)</p>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Repeticiones (solo tests estimados antiguos)</label>
+                            <input type="number" id="test-gym-reps" value="1" min="1" class="w-full px-4 py-2">
+                            <p class="text-[11px] text-zinc-500 mt-1.5">Déjalo en 1: es un máximo real, no una estimación Epley.</p>
+                        </div>
+                        <div>
+                            <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Notas (opcional)</label>
+                            <input type="text" id="test-gym-notas" placeholder="Ej: con cinturón, en competición…" class="w-full px-4 py-2">
+                        </div>
                     </div>
-                    <button type="submit" class="btn-primary bg-amber-500 hover:bg-amber-400 text-black font-bold px-6 py-2.5 rounded-lg text-sm transition">Guardar test</button>
+                    <button type="submit" class="btn-primary bg-amber-500 hover:bg-amber-400 text-black font-bold px-6 py-2.5 rounded-lg text-sm transition">Guardar 1RM verificado</button>
                 </form>
 
-                <form id="form-test-lanz" class="space-y-5 hidden">
+                <form id="form-test-lanz" class="space-y-5">
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                             <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Fecha</label>
