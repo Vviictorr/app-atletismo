@@ -662,6 +662,51 @@ function isDraftExpired(savedAt, nowTs) {
     if (!savedAt) return false;
     return (nowTs || Date.now()) - savedAt > DRAFT_MAX_AGE_MS;
 }
+
+// ---------- RONDA 4.4: recarga en pleno entreno ----------
+// Navegacion persistida (solo localStorage, por usuario; anon si no hay
+// sesion): pestaña actual + sub-vista de Gimnasio. Al arrancar se restaura
+// para no caer siempre en Inicio despues de recargar.
+const NAV_STATE_KEY = 'athleticsPro_navState_v1';
+const APP_TABS = ['inicio', 'especifico', 'gimnasio', 'tests', 'competiciones', 'arcade', 'ranking', 'copia'];
+const GYM_VIEWS = ['entrenar', 'rangos', 'historial', 'top'];
+function navStateKeyFor(uid) { return NAV_STATE_KEY + ':' + (uid || 'anon'); }
+function isValidNavState(s) {
+    return !!s && typeof s === 'object' && APP_TABS.includes(s.tab) && (!s.gymView || GYM_VIEWS.includes(s.gymView));
+}
+// Decisión de arranque: con borrador válido, Gimnasio > Entrenar aunque
+// estuviera en otra pestaña; sin borrador, la pestaña (y sub-vista)
+// guardada; sin nada guardado, Inicio.
+function resolveStartupNav(savedNav, hasDraft) {
+    if (hasDraft) return { tab: 'gimnasio', gymView: 'entrenar' };
+    if (isValidNavState(savedNav)) return { tab: savedNav.tab, gymView: savedNav.gymView || 'entrenar' };
+    return { tab: 'inicio', gymView: 'entrenar' };
+}
+// ¿Se guarda el borrador? Ronda 4.4: basta con estar en pleno entreno y
+// tener al menos una tarjeta de ejercicio (aunque sus series estén vacías:
+// el usuario ya eligió los ejercicios) o un nombre. Antes exigía series
+// con kg/reps/tiempo > 0 o nombre, así que un entreno con ejercicios
+// añadidos pero sin rellenar no se guardaba y se perdía al recargar.
+// Editando una sesión guardada no se guarda borrador (ver saveDraftNow).
+function shouldSaveGymDraft({ isWorkoutActive, isEditingGym, exerciseCount, nombre }) {
+    if (!isWorkoutActive || isEditingGym) return false;
+    return exerciseCount > 0 || !!(nombre && String(nombre).trim());
+}
+// Elige el borrador a restaurar entre las claves candidatas (usuario,
+// :anon y global legada), en ese orden. Un borrador de otro usuario o
+// caducado (> 48 h) no vale; se devuelve también la clave de la que salió
+// para migrarlo a la clave del usuario actual.
+function selectDraftCandidate(candidates, uid, nowTs) {
+    for (const c of candidates || []) {
+        let d = null;
+        try { d = JSON.parse(c.raw || 'null'); } catch (e) { d = null; }
+        if (!d || !Array.isArray(d.ejercicios) || !d.ejercicios.length) continue;
+        if (d.userId && uid && d.userId !== uid) continue;
+        if (isDraftExpired(d.savedAt, nowTs)) continue;
+        return { draft: d, key: c.key };
+    }
+    return null;
+}
 // Normaliza UNA serie de gym importada (bug 3): series que no son objetos
 // se descartan; el resto conserva kg/reps/tiempoSeg/type/done con defecto.
 function normalizeGymSeries(series) {
@@ -802,6 +847,10 @@ class AthleticsApp {
         this._pickerNames = [];
         // RONDA 4: sub-vista activa de Gimnasio (entrenar | rangos | historial | top).
         this._gymView = 'entrenar';
+        // RONDA 4.4: pestaña actual y borrador pendiente de restaurar
+        // (persistidos en localStorage; ver persistNavState/checkGymDraft).
+        this._currentTab = 'inicio';
+        this._pendingDraft = null;
         // RONDA 4.3: filtros del historial especifico.
         this.espFilterDisc = 'todas';
         this.espFilterWeek = 'todas';
@@ -880,7 +929,9 @@ class AthleticsApp {
 
                 this.renderAll();
                 this.resetGymFormToDefault();
-                this.checkGymDraft();
+                // RONDA 4.4: restaura el entreno en curso si lo hay (Gimnasio
+                // > Entrenar, automático) o la pestaña donde estaba.
+                this.restoreNavState();
             } else {
                 this.currentUser = null;
                 this._dataLoaded = false;
@@ -931,13 +982,19 @@ class AthleticsApp {
 
         // RONDA 2: al volver a primer plano el descanso y el reloj se
         // recalculan desde su hora de fin/inicio (no desde un contador).
+        // RONDA 4.4: al ocultar la página, al recargar o al cerrar, el
+        // borrador se guarda de forma SÍNCRONA (el debounce de 400 ms no
+        // llega a tiempo si la recarga es inmediata).
         document.addEventListener('visibilitychange', () => {
+            if (document.hidden) { this.saveDraftNow(); this.persistNavState(); return; }
             if (!document.hidden) {
                 this.updateRestTimerUI();
                 if (this.restEndTimestamp && !this.restPaused && computeRestRemaining(this.restEndTimestamp, Date.now(), false, 0) <= 0) this.finishRestTimer();
                 this.requestWakeLock();
             }
         });
+        window.addEventListener('beforeunload', () => this.saveDraftNow());
+        window.addEventListener('pagehide', () => this.saveDraftNow());
         // RONDA 2: cualquier cambio en el formulario de gym alimenta el borrador.
         document.getElementById('form-gym')?.addEventListener('input', () => this.scheduleDraftSave());
         document.getElementById('form-gym')?.addEventListener('change', () => this.scheduleDraftSave());
@@ -957,10 +1014,46 @@ class AthleticsApp {
     gymDraftKey() { return gymDraftKeyFor(this.currentUser?.uid); }
     restTimerKey() { return restTimerKeyFor(this.currentUser?.uid); }
 
+    // RONDA 4.4: navegación persistida (solo localStorage, por usuario).
+    navStateKey() { return navStateKeyFor(this.currentUser?.uid); }
+    persistNavState() {
+        try {
+            localStorage.setItem(this.navStateKey(), JSON.stringify({
+                tab: this._currentTab || 'inicio',
+                gymView: this._gymView || 'entrenar',
+                savedAt: Date.now()
+            }));
+        } catch (e) {}
+    }
+    readNavState() {
+        try {
+            const s = JSON.parse(localStorage.getItem(this.navStateKey()) || 'null');
+            return isValidNavState(s) ? s : null;
+        } catch (e) { return null; }
+    }
+    // RONDA 4.4: arranque tras iniciar sesión. Con borrador válido, el
+    // entreno se restaura AUTOMÁTICAMENTE (Gimnasio > Entrenar); sin él,
+    // se vuelve a la pestaña (y sub-vista) donde estaba; sin nada
+    // guardado, Inicio (que es donde arranca el HTML por defecto).
+    restoreNavState() {
+        const draft = this.checkGymDraft();
+        if (draft) { this.restoreGymDraft(); return; }
+        const nav = this.readNavState();
+        if (!nav) return;
+        this.switchTab(nav.tab);
+        if (nav.tab === 'gimnasio') this.switchGymView(nav.gymView || 'entrenar');
+    }
+
     // Guarda el borrador del entreno en curso de forma sincrona (bug 6):
     // se usa antes de vaciar el formulario al editar desde Historial.
     saveDraftNow() {
         if (this._draftSaveTimer) clearTimeout(this._draftSaveTimer);
+        // RONDA 4.4: editando una sesión guardada no se toca el borrador
+        // (collectGymDraft devuelve null y borraría el que se guardó antes
+        // de editar), y sin entreno en curso tampoco se toca el borrador
+        // pendiente: un beforeunload con el entreno aún sin continuar lo
+        // borraría antes de que Víctor pudiera retomarlo.
+        if (this.editing?.type === 'gym' || !this.isWorkoutActive) return;
         const draft = this.collectGymDraft();
         try {
             if (draft) localStorage.setItem(this.gymDraftKey(), JSON.stringify(draft));
@@ -968,9 +1061,23 @@ class AthleticsApp {
         } catch (e) {}
     }
 
-    startGymWorkout() {
+    async startGymWorkout() {
         sfx.init();
         sfx.playCheck();
+
+        // RONDA 4.4: si hay un entreno sin terminar pendiente, NO se borra
+        // en silencio (bug 9 de la 4.1). "Cancelar" del modal = seguir con
+        // el entreno anterior; "Empezar uno nuevo" lo descarta.
+        if (this._pendingDraft) {
+            const ok = await this.showConfirm({
+                title: 'Tienes un entreno sin terminar',
+                message: 'Hay un entreno sin terminar guardado. Si empiezas uno nuevo, se descartará. Si prefieres seguir con él, pulsa Cancelar.',
+                confirmText: 'Empezar uno nuevo',
+                danger: true
+            });
+            if (!ok) { this.restoreGymDraft(); return; }
+            this.clearGymDraft();
+        }
 
         const preSelect = document.getElementById('gym-pre-routine-select')?.value || '';
         this.isWorkoutActive = true;
@@ -1082,9 +1189,15 @@ class AthleticsApp {
             });
         });
         const nombre = document.getElementById('gym-nombre')?.value || '';
-        const hasData = ejercicios.some(e => e.series.some(sv =>
-            (sv.kg && parseFloat(sv.kg) > 0) || (sv.reps && parseInt(sv.reps) > 0) || (sv.tiempoSeg && sv.tiempoSeg > 0)));
-        if (!hasData && !nombre) return null;
+        // RONDA 4.4: basta con tener ejercicios añadidos (aunque sus series
+        // estén vacías) o un nombre: antes exigía kg/reps/tiempo > 0 y un
+        // entreno con ejercicios elegidos pero sin rellenar no se guardaba.
+        if (!shouldSaveGymDraft({
+            isWorkoutActive: this.isWorkoutActive,
+            isEditingGym: this.editing?.type === 'gym',
+            exerciseCount: ejercicios.length,
+            nombre
+        })) return null;
         const restSnap = (this.restEndTimestamp || this.restPaused) ? {
             endTs: this.restEndTimestamp, total: this.restTotal,
             exercise: this.restExerciseName, paused: this.restPaused,
@@ -1102,33 +1215,53 @@ class AthleticsApp {
     clearGymDraft() {
         if (this._draftSaveTimer) clearTimeout(this._draftSaveTimer);
         this._pendingDraft = null;
-        try { localStorage.removeItem(this.gymDraftKey()); localStorage.removeItem(GYM_DRAFT_KEY); } catch (e) {}
+        // RONDA 4.4: se borran también las claves :anon y global legada,
+        // para que un borrador huérfano no resucite en el próximo arranque.
+        try {
+            localStorage.removeItem(this.gymDraftKey());
+            localStorage.removeItem(GYM_DRAFT_KEY + ':anon');
+            localStorage.removeItem(GYM_DRAFT_KEY);
+        } catch (e) {}
         document.getElementById('gym-draft-banner')?.classList.add('hidden');
     }
 
     checkGymDraft() {
-        if (!this.currentUser) return;
-        let draft = null;
-        try { draft = JSON.parse(localStorage.getItem(this.gymDraftKey()) || 'null'); } catch (e) {}
-        // Legado: borradores de versiones anteriores (clave global sin uid).
-        if (!draft) { try { draft = JSON.parse(localStorage.getItem(GYM_DRAFT_KEY) || 'null'); } catch (e) {} }
-        // RONDA 4.1 (bug 2): un borrador de otro usuario no se restaura.
-        if (draft && draft.userId && draft.userId !== this.currentUser.uid) draft = null;
-        // RONDA 4.1 (bug 11): el borrador caduca a las 48 h.
-        if (draft && isDraftExpired(draft.savedAt)) {
-            try { localStorage.removeItem(this.gymDraftKey()); localStorage.removeItem(GYM_DRAFT_KEY); } catch (e) {}
-            draft = null;
+        if (!this.currentUser) return null;
+        const uid = this.currentUser.uid;
+        // RONDA 4.4: se buscan las tres claves en orden (usuario, :anon,
+        // global legada). Un borrador guardado como anon antes de iniciar
+        // sesión ya no queda huérfano: se migra a la clave del usuario.
+        const keys = [this.gymDraftKey(), GYM_DRAFT_KEY + ':anon', GYM_DRAFT_KEY];
+        const candidates = keys.map(k => {
+            let raw = null;
+            try { raw = localStorage.getItem(k); } catch (e) {}
+            return { key: k, raw };
+        });
+        const found = selectDraftCandidate(candidates, uid, Date.now());
+        // Limpieza: cualquier otra clave con contenido es un duplicado
+        // obsoleto, un borrador caducado o de otro usuario: se borra para
+        // que no resucite cuando el borrador elegido se descarte.
+        candidates.forEach(c => {
+            if (found && c.key === found.key) return;
+            if (c.raw) { try { localStorage.removeItem(c.key); } catch (e) {} }
+        });
+        if (!found) { this._pendingDraft = null; return null; }
+        const draft = found.draft;
+        if (found.key !== this.gymDraftKey()) {
+            try {
+                localStorage.setItem(this.gymDraftKey(), JSON.stringify(draft));
+                localStorage.removeItem(GYM_DRAFT_KEY + ':anon');
+                localStorage.removeItem(GYM_DRAFT_KEY);
+            } catch (e) {}
         }
-        // Nunca restaurar encima de una edicion: el borrador solo vale
-        // para entrenos nuevos (collectGymDraft ya no lo crea editando).
-        if (!draft || !Array.isArray(draft.ejercicios) || !draft.ejercicios.length) return;
         this._pendingDraft = draft;
         const banner = document.getElementById('gym-draft-banner');
         const text = document.getElementById('gym-draft-text');
-        if (!banner) return;
+        if (!banner) return draft;
         const when = draft.savedAt ? new Date(draft.savedAt).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
         if (text) text.textContent = `Entreno sin terminar${draft.nombre ? ` «${draft.nombre}»` : ''} · ${draft.ejercicios.length} ejercicio(s)${when ? ` · guardado ${when}` : ''}.`;
         banner.classList.remove('hidden');
+        return draft;
     }
 
     restoreGymDraft() {
@@ -1141,6 +1274,10 @@ class AthleticsApp {
         this.switchGymView('entrenar');
         document.getElementById('gym-draft-banner')?.classList.add('hidden');
         this.isWorkoutActive = true;
+        // RONDA 4.4: el borrador ya es el entreno en vivo; se marca como
+        // consumido para que "Empezar" no vuelva a preguntar por él y el
+        // guardado en vivo tome el relevo.
+        this._pendingDraft = null;
         document.getElementById('gym-preworkout-launcher')?.classList.add('hidden');
         document.getElementById('gym-active-workspace')?.classList.remove('hidden');
         if (draft.fecha) document.getElementById('gym-fecha').value = draft.fecha;
@@ -1174,6 +1311,10 @@ class AthleticsApp {
                 this.persistRestTimer();
                 this.startRestTick();
                 this.requestWakeLock();
+            } else if (draft.rest.endTs && draft.rest.endTs <= Date.now()) {
+                // RONDA 4.4 (bug 10 de la 4.1): el descanso terminó con la
+                // app cerrada; no desaparece en silencio.
+                this.showToast('El descanso terminó mientras la app estaba cerrada', 'info');
             }
         }
         this.updateLiveGymStats();
@@ -2762,6 +2903,9 @@ class AthleticsApp {
     }
 
     switchTab(tabId) {
+        // RONDA 4.4: la pestaña se persiste para volver a ella al recargar.
+        this._currentTab = tabId;
+        this.persistNavState();
         document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
         document.getElementById(`tab-${tabId}`)?.classList.remove('hidden');
 
@@ -2806,6 +2950,8 @@ class AthleticsApp {
     // pinta hasta que se muestra (PLAN-V4 §6.2 riesgo 3).
     switchGymView(view) {
         this._gymView = view;
+        // RONDA 4.4: la sub-vista se persiste junto a la pestaña.
+        this.persistNavState();
         document.querySelectorAll('.gym-subtab').forEach(btn => {
             const active = btn.dataset.gymView === view;
             btn.classList.toggle('active', active);
@@ -3533,7 +3679,8 @@ class AthleticsApp {
         if (this._dataLoaded) {
             this.renderAll();
             this.resetGymFormToDefault();
-            this.checkGymDraft();
+            // RONDA 4.4: como al iniciar sesión (ver onAuthStateChanged).
+            this.restoreNavState();
             this.showToast('Datos cargados correctamente', 'success');
         }
     }
