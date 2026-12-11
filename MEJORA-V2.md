@@ -716,3 +716,81 @@ colección, mismos campos; lo nuevo es solo localStorage o lógica).
    la fila de la serie.
 4. **Barra inferior:** si Víctor echa en falta Competiciones abajo,
    se puede reordenar qué 4 van fijas y qué va en «Más».
+
+### Ronda 4.2 — rangos por ejercicio (2026-12-11, rama `mejora-v4.1-rangos-por-ejercicio`, sin push)
+
+Víctor preguntó cómo se calculan los rangos y señaló lo obvio: 100 kg
+en press banca no es lo mismo que en elevaciones laterales. Tenía
+razón: `getExerciseProfile()` usaba solo 7 escalas por familia (por
+palabras clave), así que las laterales se medían casi con la escala de
+banca y salían en Hierro I aunque fueran un buen peso.
+
+- **Nueva tabla `EXERCISE_RANK_PROFILES` en `app.js`:** escala propia
+  [minRatio, maxRatio] (1RM / peso corporal) para 35 de los 39
+  ejercicios del catálogo. Sin escala: los 3 de tiempo (Plancha,
+  Plancha Lateral, Hollow Hold) y Burpees, que no tienen 1RM y siguen
+  sin rango, como antes.
+- **Criterio de los kilos:** barra/máquina = carga total; mancuerna =
+  peso de UNA mancuerna (press, remo, curl martillo, aperturas,
+  laterales); dominadas/fondos = lastre añadido. Ejemplos: banca
+  0,40–2,15 (igual que antes), sentadilla 0,55–2,75, peso muerto
+  0,65–3,10, laterales 0,05–0,40, curl de bíceps 0,15–1,00, prensa
+  0,80–4,00, dominadas 0,05–0,60 de lastre.
+- **`getExerciseProfile()`** busca primero la escala exacta por nombre
+  (sin tildes ni mayúsculas) y, si el ejercicio es creado por el
+  usuario, usa la escala por familia de antes, sin cambios.
+- **No cambia nada más:** la fórmula del 1RM (Epley), los 25 rangos
+  (Hierro I → Olímpico), el rango global (media de los 5 mejores) y
+  Firebase siguen igual. Los rangos antiguos pueden subir o bajar al
+  recalcularse con la escala afinada; es el efecto buscado.
+- **Pruebas:** `node --check` limpio; Index.html y app.js dan 200 en
+  local; 7 pruebas de lógica extraídas del `app.js` real (35 escalas
+  válidas, 39 del catálogo cubiertos, banca 100 kg @75 kg sigue en
+  Rubí I, laterales 10 kg @75 kg pasan de Hierro I a Bronce III,
+  fallback por familia para ejercicios personalizados, sin 1RM → Sin
+  Rango, nombres con tildes/mayúsculas). No probado: inicio de sesión
+  real ni aspecto en un móvil real.
+
+### Ronda 4.3 — tests y específico profesional, todo junto (2026-12-11, rama `mejora-v4.1-rangos-por-ejercicio`, sin push)
+
+Junta todas las mejoras pendientes en una sola entrega, sin quitar nada.
+
+**Tests: el 1RM estimado ya se actualiza solo, así que no hace falta otro tracker**
+- Víctor tenía razón en parte: el test de fuerza (Epley) era redundante como tracker separado, porque el 1RM estimado ya se recalcula solo desde las mejores series y se ve en Rangos.
+- Pero un 1RM probado de verdad no es lo mismo que uno estimado, así que la función no se borra: se reestructura.
+- La pestaña Tests ahora arranca en **Campo / Lanzamientos** (jabalina, balón medicinal, triple de parado…), que no se calculan desde el gimnasio. El test de fuerza pasa a ser un flujo pequeño **"Verificar 1RM real"**: se guarda el kg levantado en 1 repetición, queda marcado con ✓ VERIFICADO en el historial, y actualiza `rmBase` como máximo. Los tests estimados antiguos se conservan (etiqueta "1RM ESTIMADO") y se pueden editar con su fórmula Epley original.
+- No hay doble conteo: el mejor 1RM es un máximo (rmBase, series, tests); un test verificado que ya actualizó `rmBase` no suma dos veces. Si se borra un test verificado, `rmBase` se recalcula como antes.
+- Entrada rápida: botón "✓ Verificar 1RM real" en la sección 1RM Base de Gimnasio, que abre el formulario de Tests con el ejercicio elegido.
+- Se mantienen la gráfica de tests y todo el historial.
+
+**Trabajo específico profesional**
+- Formulario con estructura por bloques: **Calentamiento / Parte principal / Vuelta a la calma** (el campo antiguo `contenido` se construye con los 3 bloques, así el historial antiguo y el nuevo se leen igual).
+- **Plantillas por disciplina** (Jabalina, Velocidad, Saltos, Lanzamientos, Fondo, Fuerza) que rellenan los 3 bloques; si ya hay texto, pide confirmación antes de sustituirlo. Botón **"Repetir última sesión"** que carga la última sesión de esa disciplina como base (fecha de hoy).
+- Disciplina con desplegable (Jabalina, Velocidad, Saltos, Lanzamientos, Fondo, Fuerza, Técnica general, Otra con campo libre).
+- Campos nuevos **opcionales**: tipo de sesión (Técnica/Fuerza/Velocidad/Resistencia/Competición/Recuperación), duración en minutos, foco técnico, viento y clima. Los campos antiguos (fecha, disciplina, RPE, contenido, notas) no cambian; los documentos antiguos sin los campos nuevos se leen igual.
+- Historial mejorado: filtros por disciplina y por semana (esta, pasada, últimas 4), y estadísticas del filtro actual: sesiones, RPE medio y minutos totales.
+
+**Modales en vez de prompt()/confirm()**
+- Modal de confirmación genérico (`showConfirm`, promesa) para eliminar registros, restaurar/fusionar copias de seguridad y cancelar entrenos, y para cambiar de tipo Peso/Tiempo con series escritas.
+- Modal para editar el 1RM manual, modal para cambiar el nombre de usuario y modal para guardar una rutina. Ya no queda ningún `prompt()`/`confirm()`/`alert()` nativo en la app (salvo el `prompt()` del sistema para instalar la PWA).
+
+**1RM manuales que ya no se pierden**
+- Nuevo campo opcional en Firestore: **`rmManual{}`** (por defecto `{}`). Al editar el 1RM manualmente se guarda ahí y es el suelo de `recomputeRmBaseFor()`: ya no se pierde al borrar o editar sesiones, ni al recargar (antes vivía en un Set solo de la sesión). Los documentos antiguos sin `rmManual` se leen igual y la fusión de copias parciales lo conserva.
+
+**Qué se conservó (verificado con grep)**
+- Escalas de rango por ejercicio de la v4.1 (`EXERCISE_RANK_PROFILES`, 35/39), gráficas (las 5), círculo de porcentajes, botón "Nuevo Ejercicio", editar registros, copia de seguridad JSON completa y parcial, buscadores, resumen semanal, service worker, ejercicios de tiempo, descanso por hora de fin, borrador, PRs, Top Global y Arcade.
+- Datos: `firebaseConfig` sin cambios en el diff, colección `atletismo_users`, `loadUserData()`/`saveToCloud()`/`resetData()` sin cambios de estructura (solo se añade `rmManual` como campo opcional). API key no copiada fuera del repo.
+
+**Archivos tocados**
+- `app.js` (+515/−111 aprox. en la ronda), `Index.html` (formularios de Tests y Específico, 4 modales nuevos, botón Verificar 1RM), `MEJORA-V2.md` (esta sección).
+
+**Pruebas**
+- `node --check app.js` y `sw.js`: OK. Servidor local: Index.html, app.js, styles.css, manifest.json y sw.js dan 200.
+- IDs: 157 usados, solo falta `btn-cancel-edit` (creado por JS al editar, como en rondas anteriores). 49 `onclick="app.*"` resuelven todos.
+- Lógica pura en Node (`/tmp/test43.mjs`, funciones extraídas del `app.js` real): **24 comprobaciones, 24 pasadas** — plantillas (6, 3 bloques cada una), `buildEspContenido`, filtros por semana, `recomputeRmBaseFor` con `rmManual` (máximo entre series/test verificado/manual = 100; al borrar el test verificado baja al suelo manual 90; sin manual baja al estimado de series 81,7), `rmManual` en reset/load/backup, modales, `verificado:true`, Tests arrancando en lanzamientos, escalas v4.1 intactas.
+- No probado: inicio de sesión real ni guardado en Firestore (sin credenciales), ni aspecto/clics en un móvil real.
+
+**Pendiente de decisión de Víctor**
+- ¿Subo la rama `mejora-v4.1-rangos-por-ejercicio` (ya con la 4.3 dentro) a GitHub como rama de prueba, o prefiere una vista previa aquí primero?
+- ¿Le parece bien el donut de días activos como "objetivo semanal", o prefiere otra medida (volumen vs. semana anterior)?
+- ¿Modal de confirmación destructiva ya cubierto; queda algo que aún use `prompt()` que haya visto en la app?

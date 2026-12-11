@@ -451,8 +451,9 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 const EXERCISE_GROUPS_KEY = 'athleticsPro_exerciseGroups_v1';
 
-// Grupos por parte del cuerpo (solo UI; el sistema de rangos sigue
-// usando getExerciseProfile(), que NO se toca).
+// Grupos por parte del cuerpo (solo UI; el sistema de rangos usa
+// EXERCISE_RANK_PROFILES por ejercicio, con la escala por familia de
+// getExerciseProfile() como fallback para ejercicios personalizados).
 const EXERCISE_GROUPS = {
     'Piernas': ['Sentadilla Profunda', 'Sentadilla Frontal', 'Sentadilla Goblet', 'Sentadilla Búlgara', 'Peso Muerto', 'Peso Muerto Rumano', 'Hip Thrust', 'Prensa de Piernas', 'Zancadas', 'Curl Femoral', 'Extensión de Cuádriceps', 'Elevación de Gemelos'],
     'Pecho': ['Press Banca', 'Press Banca Inclinado', 'Press con Mancuernas', 'Aperturas con Mancuernas', 'Fondos en Paralelas'],
@@ -467,6 +468,136 @@ const EXERCISE_GROUP_MAP = {};
 Object.entries(EXERCISE_GROUPS).forEach(([g, list]) => list.forEach(e => { EXERCISE_GROUP_MAP[e] = g; }));
 // Catálogo base: los 7 originales + habituales de atletismo/fuerza.
 const BASE_EXERCISES = GROUP_ORDER.flatMap(g => EXERCISE_GROUPS[g]);
+
+// ==========================================
+// RONDA 4.3: trabajo especifico profesional.
+// ==========================================
+// Plantillas por disciplina (estructura Calentamiento / Parte principal /
+// Vuelta a la calma). Son solo texto de partida: el usuario las edita.
+const ESP_TEMPLATES = {
+    'Jabalina': {
+        calentamiento: '10 min trote suave + movilidad de hombro y cadera + 4 progresivos',
+        principal: '6x lanzamientos técnicos al 70-80% + 4x lanzamientos completos + trabajo de bloqueo',
+        vuelta: 'Trote suave 5 min + estiramientos de hombro y cadena posterior'
+    },
+    'Velocidad': {
+        calentamiento: '10 min trote + movilidad + 4x progresivos de 60 m',
+        principal: '5x60 m lanzados al 90% (rec. 3 min) + 3x30 m salidas',
+        vuelta: 'Trote suave 5 min + estiramientos'
+    },
+    'Saltos': {
+        calentamiento: '10 min trote + movilidad de cadera y tobillo + multisaltos suaves',
+        principal: '6x saltos técnicos (longitud/triple) + 4x pliometría',
+        vuelta: 'Trote suave 5 min + estiramientos de piernas'
+    },
+    'Lanzamientos': {
+        calentamiento: '10 min trote + movilidad + lanzamientos suaves con balón medicinal',
+        principal: '6x lanzamientos técnicos + 4x lanzamientos a máxima intensidad controlada',
+        vuelta: 'Trote suave 5 min + estiramientos'
+    },
+    'Fondo': {
+        calentamiento: '10 min trote suave + movilidad',
+        principal: 'Rodaje continuo 30-40 min a ritmo cómodo + 4x200 m suaves',
+        vuelta: 'Trote suave 5 min + estiramientos'
+    },
+    'Fuerza': {
+        calentamiento: '10 min trote o bici + movilidad general + series de aproximación',
+        principal: 'Trabajo de fuerza: 4 ejercicios x 4 series (ver Gimnasio para el detalle)',
+        vuelta: 'Trote suave 5 min + estiramientos'
+    }
+};
+// Une los 3 bloques en el campo legacy `contenido` (texto) para que las
+// sesiones nuevas se lean igual que las antiguas en el historial.
+function buildEspContenido({ calentamiento = '', principal = '', vuelta = '' } = {}) {
+    const parts = [];
+    if (calentamiento.trim()) parts.push('Calentamiento:\n' + calentamiento.trim());
+    if (principal.trim()) parts.push('Parte principal:\n' + principal.trim());
+    if (vuelta.trim()) parts.push('Vuelta a la calma:\n' + vuelta.trim());
+    return parts.join('\n\n');
+}
+// Lunes de la semana de una fecha (para filtrar por semana).
+function espWeekStart(fechaStr) {
+    const d = new Date(fechaStr + 'T12:00:00');
+    if (isNaN(d)) return null;
+    const day = (d.getDay() + 6) % 7; // lunes = 0
+    d.setDate(d.getDate() - day);
+    d.setHours(0, 0, 0, 0);
+    return d;
+}
+function espInWeek(fechaStr, week, refDate = new Date()) {
+    if (week === 'todas') return true;
+    const ws = espWeekStart(fechaStr);
+    if (!ws) return false;
+    const ref = espWeekStart(refDate.toISOString().split('T')[0]);
+    if (!ref) return false;
+    const diffWeeks = Math.round((ref - ws) / (7 * 24 * 3600 * 1000));
+    if (week === 'esta') return diffWeeks === 0;
+    if (week === 'pasada') return diffWeeks === 1;
+    if (week === '4') return diffWeeks >= 0 && diffWeeks < 4;
+    return true;
+}
+
+// ==========================================
+// RONDA 4.2: escalas de rango POR EJERCICIO.
+// Antes getExerciseProfile() usaba 7 escalas por familia (por palabras
+// clave), así que unas elevaciones laterales se medían casi con la misma
+// escala que un press de banca. Ahora cada ejercicio del catálogo tiene
+// su propia escala [minRatio, maxRatio] en ratio 1RM / peso corporal:
+// min = nivel Hierro I, max = nivel OLÍMPICO. Los rangos se reparten
+// igual que antes (25 rangos, de Hierro I a Olímpico) y la fórmula del
+// 1RM (Epley) y el rango global (media de los 5 mejores) no cambian.
+// Criterio de los kilos: barra/máquina = carga total; mancuerna = peso
+// de UNA mancuerna (press, remo, curl martillo, aperturas, laterales);
+// dominadas/fondos = lastre añadido (no el peso corporal). Los
+// ejercicios de tiempo (plancha, hollow...) y Burpees no tienen 1RM y
+// no llevan escala: siguen sin rango, como antes. Los ejercicios
+// creados por el usuario (no están en esta tabla) usan la escala por
+// familia de antes, sin cambios.
+// ==========================================
+const EXERCISE_RANK_PROFILES = {
+    // Piernas — carga total (barra o máquina)
+    'Sentadilla Profunda':      { group: 'Pierna / Cadera', minRatio: 0.55, maxRatio: 2.75 },
+    'Sentadilla Frontal':       { group: 'Pierna / Cadera', minRatio: 0.45, maxRatio: 2.20 },
+    'Sentadilla Goblet':        { group: 'Pierna / Cadera', minRatio: 0.20, maxRatio: 1.00 },
+    'Sentadilla Búlgara':       { group: 'Pierna / Cadera', minRatio: 0.25, maxRatio: 1.40 },
+    'Peso Muerto':              { group: 'Pierna / Cadera', minRatio: 0.65, maxRatio: 3.10 },
+    'Peso Muerto Rumano':       { group: 'Pierna / Cadera', minRatio: 0.50, maxRatio: 2.40 },
+    'Hip Thrust':               { group: 'Pierna / Cadera', minRatio: 0.70, maxRatio: 3.30 },
+    'Prensa de Piernas':        { group: 'Pierna / Cadera', minRatio: 0.80, maxRatio: 4.00 },
+    'Zancadas':                 { group: 'Pierna / Cadera', minRatio: 0.25, maxRatio: 1.30 },
+    'Curl Femoral':             { group: 'Pierna / Cadera', minRatio: 0.20, maxRatio: 1.10 },
+    'Extensión de Cuádriceps':  { group: 'Pierna / Cadera', minRatio: 0.25, maxRatio: 1.30 },
+    'Elevación de Gemelos':     { group: 'Pierna / Cadera', minRatio: 0.40, maxRatio: 2.00 },
+    // Pecho — banca total; mancuernas por mancuerna
+    'Press Banca':              { group: 'Empuje (Pecho/Hombro)', minRatio: 0.40, maxRatio: 2.15 },
+    'Press Banca Inclinado':    { group: 'Empuje (Pecho/Hombro)', minRatio: 0.35, maxRatio: 1.90 },
+    'Press con Mancuernas':     { group: 'Empuje (Pecho/Hombro)', minRatio: 0.15, maxRatio: 0.80 },
+    'Aperturas con Mancuernas': { group: 'Empuje (Pecho/Hombro)', minRatio: 0.10, maxRatio: 0.60 },
+    'Fondos en Paralelas':      { group: 'Empuje (Pecho/Hombro)', minRatio: 0.05, maxRatio: 0.80 },
+    // Espalda — barra/máquina total; remo con mancuerna por mancuerna; dominadas = lastre
+    'Remo con Barra':           { group: 'Tirón / Potencia', minRatio: 0.40, maxRatio: 1.90 },
+    'Remo con Mancuerna':       { group: 'Tirón / Potencia', minRatio: 0.20, maxRatio: 0.90 },
+    'Dominadas':                { group: 'Tirón / Potencia', minRatio: 0.05, maxRatio: 0.60 },
+    'Jalón al Pecho':           { group: 'Tirón / Potencia', minRatio: 0.40, maxRatio: 1.80 },
+    'Remo en Polea':            { group: 'Tirón / Potencia', minRatio: 0.35, maxRatio: 1.70 },
+    // Hombros — press total; laterales por mancuerna
+    'Press Militar':            { group: 'Empuje (Pecho/Hombro)', minRatio: 0.28, maxRatio: 1.45 },
+    'Elevaciones Laterales':    { group: 'Empuje (Pecho/Hombro)', minRatio: 0.05, maxRatio: 0.40 },
+    'Face Pull':                { group: 'Tirón / Potencia', minRatio: 0.20, maxRatio: 1.10 },
+    // Brazos — barra total; martillo por mancuerna
+    'Curl de Bíceps':           { group: 'Tirón / Potencia', minRatio: 0.15, maxRatio: 1.00 },
+    'Curl Martillo':            { group: 'Tirón / Potencia', minRatio: 0.15, maxRatio: 0.70 },
+    'Extensión de Tríceps':     { group: 'Empuje (Pecho/Hombro)', minRatio: 0.15, maxRatio: 0.80 },
+    'Press Francés':            { group: 'Empuje (Pecho/Hombro)', minRatio: 0.15, maxRatio: 0.85 },
+    // Core con lastre (los de tiempo no llevan escala)
+    'Crunch Abdominal':         { group: 'Core', minRatio: 0.10, maxRatio: 0.60 },
+    'Rueda Abdominal':          { group: 'Core', minRatio: 0.10, maxRatio: 0.50 },
+    // Full body / potencia — carga total
+    'Power Clean':              { group: 'Tirón / Potencia', minRatio: 0.40, maxRatio: 2.00 },
+    'Arranque':                 { group: 'Tirón / Potencia', minRatio: 0.35, maxRatio: 1.70 },
+    'Kettlebell Swing':         { group: 'Tirón / Potencia', minRatio: 0.20, maxRatio: 0.80 },
+    'Thrusters':                { group: 'Tirón / Potencia', minRatio: 0.30, maxRatio: 1.60 }
+};
 
 function normalizeSearch(str) {
     return String(str || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -625,7 +756,9 @@ class AthleticsApp {
         this.compChartInstance = null;
         this.gymProgressionChartInstance = null;
         
-        this.activeTestType = 'gimnasio';
+        // RONDA 4.3: en Tests mandan los de campo/lanzamientos; el 1RM
+        // estimado ya se actualiza solo desde las series de gimnasio.
+        this.activeTestType = 'lanzamientos';
         this.deferredPrompt = null;
 
         this.isWorkoutActive = false;
@@ -659,12 +792,19 @@ class AthleticsApp {
         this._gymTopPromise = null;
         this._gymTopGen = 0;
         this._pendingUserName = null;
-        this._manualRmBase = new Set();
+        // RONDA 4.3: los 1RM manuales ya no viven en un Set de sesion:
+        // se guardan en Firestore en this.data.rmManual (ver recomputeRmBaseFor).
+        this._confirmResolve = null;
+        this._rmModalExercise = null;
+        this._editingTestVerified = false;
         this._editingGymDuration = null;
         this._pickerTarget = null;
         this._pickerNames = [];
         // RONDA 4: sub-vista activa de Gimnasio (entrenar | rangos | historial | top).
         this._gymView = 'entrenar';
+        // RONDA 4.3: filtros del historial especifico.
+        this.espFilterDisc = 'todas';
+        this.espFilterWeek = 'todas';
         
         const today = new Date().toISOString().split('T')[0];
         ['esp-fecha', 'gym-fecha', 'test-gym-fecha', 'test-lanz-fecha', 'comp-fecha'].forEach(id => {
@@ -679,7 +819,7 @@ class AthleticsApp {
         this.data = { 
             userName: "",
             bodyWeight: 75,
-            especifico: [], gym: [], tests: [], competiciones: [], rmBase: {},
+            especifico: [], gym: [], tests: [], competiciones: [], rmBase: {}, rmManual: {},
             ejerciciosCatalogo: [...BASE_EXERCISES],
             customRoutines: [],
             arcadeRecords: {}
@@ -704,6 +844,8 @@ class AthleticsApp {
         for(let y = currentYear + 1; y >= 2023; y--) { 
             tempHTML += `<option value="${y}">Temporada ${y}</option>`;
         }
+        // RONDA 4.3: Tests arranca en lanzamientos (ver setTestType).
+        this.setTestType('lanzamientos');
         const selectTemp = document.getElementById('ranking-temporada');
         if(selectTemp) selectTemp.innerHTML = tempHTML;
 
@@ -856,8 +998,9 @@ class AthleticsApp {
         this.showToast("⏱️ ¡Entrenamiento iniciado! Cronómetro en marcha");
     }
 
-    cancelGymWorkout() {
-        if (!confirm("¿Cancelar el entrenamiento actual? Se descartarán las series sin guardar.")) return;
+    async cancelGymWorkout() {
+        const ok = await this.showConfirm({ title: '¿Cancelar el entrenamiento?', message: 'Se descartarán las series sin guardar.', confirmText: 'Cancelar entreno', danger: true });
+        if (!ok) return;
         this.clearGymDraft();
         this.stopSessionClock();
         this.stopRestTimer();
@@ -1046,6 +1189,15 @@ class AthleticsApp {
     // LÓGICA DE RANGOS (HIERRO -> OLÍMPICO)
     // ==========================================
     getExerciseProfile(ejName) {
+        // RONDA 4.2: primero la escala propia del ejercicio (tabla
+        // EXERCISE_RANK_PROFILES, por nombre exacto, sin tildes ni
+        // mayúsculas). Si no está —ejercicio creado por el usuario— se
+        // usa la escala por familia de antes, sin cambios.
+        const key = String(ejName || '').trim().toLowerCase()
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+        const exact = Object.entries(EXERCISE_RANK_PROFILES).find(([name]) =>
+            name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '') === key);
+        if (exact) return { group: exact[1].group, minRatio: exact[1].minRatio, maxRatio: exact[1].maxRatio };
         const lower = ejName.toLowerCase();
         if (lower.includes('sentadilla') && !lower.includes('búlgara') && !lower.includes('bulgara')) {
             return { group: 'Pierna / Cadera', minRatio: 0.55, maxRatio: 2.75 };
@@ -1069,6 +1221,8 @@ class AthleticsApp {
     }
 
     getBest1RMForExercise(ejName, customData = null) {
+        // RONDA 4.3: el mejor 1RM es un MAXIMO (rmBase, series, tests): un
+        // test verificado que ya actualizo rmBase no cuenta dos veces.
         const source = customData || this.data;
         let best = parseFloat(source.rmBase?.[ejName]) || 0;
 
@@ -1163,7 +1317,9 @@ class AthleticsApp {
                     if (v > best) best = v;
                 }
             });
-            const manual = this._manualRmBase.has(ej) ? (this.data.rmBase[ej] || 0) : 0;
+            // RONDA 4.3: el suelo manual es this.data.rmManual, que se
+            // guarda en Firestore y sobrevive a recargas y a borrar tests.
+            const manual = parseFloat(this.data.rmManual?.[ej]) || 0;
             const next = Math.max(best, manual);
             if (next > 0) this.data.rmBase[ej] = Math.round(next * 10) / 10;
             else delete this.data.rmBase[ej];
@@ -1606,7 +1762,7 @@ class AthleticsApp {
         if (sel.options.length && !filterExercises(this.data.ejerciciosCatalogo, query).includes(prev)) sel.value = sel.options[0].value;
     }
 
-    setCardExerciseType(card, type) {
+    async setCardExerciseType(card, type) {
         if (!card || this.cardExerciseType(card) === type) return;
         // Cambiar de tipo vacia las series: avisar si ya hay datos tecleados.
         const hasData = Array.from(card.querySelectorAll('.serie-row')).some(row => {
@@ -1614,7 +1770,10 @@ class AthleticsApp {
             const reps = row.querySelector('.serie-reps');
             return (kg && kg.value) || (reps && reps.value) || this.getRowTimeSec(row) > 0;
         });
-        if (hasData && !confirm('Cambiar a ' + (type === 'tiempo' ? 'Tiempo' : 'Peso') + ' vaciará las series de este ejercicio. ¿Seguro?')) return;
+        if (hasData) {
+            const ok = await this.showConfirm({ title: '¿Cambiar el tipo de ejercicio?', message: 'Cambiar a ' + (type === 'tiempo' ? 'Tiempo' : 'Peso') + ' vaciará las series de este ejercicio.', confirmText: 'Cambiar y vaciar', danger: true });
+            if (!ok) return;
+        }
         const count = card.querySelectorAll('.serie-row').length || 1;
         card.dataset.exType = type;
         const list = card.querySelector('.gym-series-list');
@@ -2094,7 +2253,7 @@ class AthleticsApp {
 
     cargarRutinaPlantilla() {
         const val = document.getElementById('gym-routine-select')?.value;
-        if (!val) return alert("Selecciona una plantilla de rutina primero.");
+        if (!val) { this.showToast("Selecciona una plantilla de rutina primero.", "error"); return; }
 
         const presets = {
             explosiva: {
@@ -2140,31 +2299,7 @@ class AthleticsApp {
         this.showToast(`Rutina "${chosen.nombre}" cargada`);
     }
 
-    async guardarRutinaPersonalizada() {
-        const nombre = document.getElementById('gym-nombre')?.value.trim() || prompt("Nombre para guardar esta rutina:");
-        if (!nombre) return;
-
-        const ejercicios = [];
-        document.querySelectorAll('#gym-ejercicios-container .gym-ex-card').forEach(card => {
-            const ejNombre = card.querySelector('.gym-ej-nombre').value;
-            const rest = card.querySelector('.gym-ex-rest')?.value || '90';
-            const tipo = this.cardExerciseType(card);
-            const numRows = card.querySelectorAll('.serie-row').length || 3;
-            ejercicios.push({
-                ejercicio: ejNombre,
-                rest,
-                tipo,
-                series: Array.from({ length: numRows }, () => tipo === 'tiempo' ? { tiempoSeg: '' } : { kg: '', reps: '' })
-            });
-        });
-
-        if (ejercicios.length === 0) return alert("Añade al menos un ejercicio.");
-        if (!this.data.customRoutines) this.data.customRoutines = [];
-        this.data.customRoutines.push({ nombre, ejercicios });
-        await this.saveToCloud();
-        this.renderCustomRoutinesDropdown();
-        this.showToast(`Plantilla "${nombre}" guardada`);
-    }
+    async guardarRutinaPersonalizada() { this.openRoutineModal(); }
 
     renderCustomRoutinesDropdown() {
         const baseHTML = `
@@ -2580,24 +2715,6 @@ class AthleticsApp {
         if (activeDaysEl) activeDaysEl.textContent = `${activeDaysCount} días`;
     }
 
-    async cambiarUsername() {
-        if(!this.currentUser) return;
-        const nuevo = prompt("Cambiar Nombre de Usuario (público para el ranking):", this.data.userName || "");
-        if(nuevo !== null && nuevo.trim() !== "") {
-            this.data.userName = nuevo.trim();
-            await this.saveToCloud();
-            document.getElementById('user-email-display').textContent = this.data.userName;
-            this.showToast("Nombre de usuario actualizado");
-            
-            if(!document.getElementById('tab-ranking')?.classList.contains('hidden')) {
-                this.renderRankingTable();
-            }
-            if(!document.getElementById('tab-gimnasio')?.classList.contains('hidden')) {
-                this.renderGymTopGlobal();
-            }
-        }
-    }
-
     installPWA() {
         if (this.deferredPrompt) {
             this.deferredPrompt.prompt();
@@ -2720,8 +2837,8 @@ class AthleticsApp {
 
     // RONDA 4.1 (P1-8): crear ejercicio con modal (formulario con select
     // de grupo muscular y botones de 48 px) en vez de prompt() nativos.
-    // PENDIENTE en esta ronda: editar 1RM, cambiar nombre y confirmar
-    // eliminar/restaurar siguen con prompt()/confirm() (ver MEJORA-V2.md).
+    // RONDA 4.3: editar 1RM, cambiar nombre, guardar rutina y confirmar
+    // eliminar/restaurar ya usan modales propios (showConfirm).
     openNewExerciseModal() {
         this.closeExercisePicker();
         const modal = document.getElementById('new-exercise-modal');
@@ -2755,6 +2872,134 @@ class AthleticsApp {
         this.showToast(`Ejercicio "${limpio}" añadido`, 'success');
     }
     crearNuevoEjercicio() { this.openNewExerciseModal(); }
+
+    // ==========================================
+    // RONDA 4.3: modales propios (sustituyen prompt()/confirm()).
+    // ==========================================
+    showConfirm({ title = '¿Seguro?', message = '', confirmText = 'Confirmar', danger = false } = {}) {
+        return new Promise((resolve) => {
+            this._confirmResolve = resolve;
+            const t = document.getElementById('confirm-title');
+            const m = document.getElementById('confirm-message');
+            const b = document.getElementById('confirm-confirm-btn');
+            if (t) t.textContent = title;
+            if (m) m.textContent = message;
+            if (b) {
+                b.textContent = confirmText;
+                b.className = danger
+                    ? 'flex-1 py-2.5 px-4 min-h-[48px] bg-red-500 hover:bg-red-400 text-white text-xs font-black rounded-xl transition'
+                    : 'flex-1 py-2.5 px-4 min-h-[48px] bg-amber-500 hover:bg-amber-400 text-black text-xs font-black rounded-xl transition';
+            }
+            document.getElementById('confirm-modal')?.classList.remove('hidden');
+            setTimeout(() => b?.focus(), 50);
+        });
+    }
+    closeConfirm(result) {
+        document.getElementById('confirm-modal')?.classList.add('hidden');
+        const r = this._confirmResolve;
+        this._confirmResolve = null;
+        if (r) r(result);
+    }
+
+    // --- Editar 1RM manual (modal; antes prompt()) ---
+    openRmModal(ej) {
+        this._rmModalExercise = ej;
+        const cur = this.getBest1RMForExercise(ej);
+        const nameEl = document.getElementById('rm-modal-exercise');
+        const valEl = document.getElementById('rm-value');
+        const clearBtn = document.getElementById('rm-clear-btn');
+        if (nameEl) nameEl.textContent = ej;
+        if (valEl) valEl.value = cur > 0 ? cur : '';
+        if (clearBtn) clearBtn.classList.toggle('hidden', !(this.data.rmManual && this.data.rmManual[ej] > 0));
+        document.getElementById('rm-modal')?.classList.remove('hidden');
+        setTimeout(() => valEl?.focus(), 50);
+    }
+    closeRmModal() {
+        document.getElementById('rm-modal')?.classList.add('hidden');
+        this._rmModalExercise = null;
+    }
+    async submitRmModal() {
+        const ej = this._rmModalExercise;
+        if (!ej) return;
+        const v = parseFloat(document.getElementById('rm-value')?.value);
+        if (isNaN(v) || v <= 0) { this.showToast('Introduce un 1RM válido en kg.', 'error'); return; }
+        if (!this.data.rmManual) this.data.rmManual = {};
+        // RONDA 4.3: el 1RM manual queda guardado en rmManual y es el suelo
+        // de recomputeRmBaseFor: ya no se pierde al borrar/editar sesiones.
+        this.data.rmManual[ej] = v;
+        this.data.rmBase[ej] = v;
+        await this.saveToCloud();
+        this.closeRmModal();
+        this.renderAll();
+        this.showToast(`1RM manual de ${ej}: ${v} kg`, 'success');
+    }
+    async clearManualRm() {
+        const ej = this._rmModalExercise;
+        if (!ej) return;
+        if (this.data.rmManual) delete this.data.rmManual[ej];
+        this.recomputeRmBaseFor([ej]);
+        await this.saveToCloud();
+        this.closeRmModal();
+        this.renderAll();
+        this.showToast(`1RM manual de ${ej} eliminado; se recalcula desde tus series y tests`, 'info');
+    }
+    async editarRM(ej) { this.openRmModal(ej); }
+
+    // --- Cambiar nombre de usuario (modal; antes prompt()) ---
+    openUsernameModal() {
+        if (!this.currentUser) return;
+        const valEl = document.getElementById('username-value');
+        if (valEl) valEl.value = this.data.userName || '';
+        document.getElementById('username-modal')?.classList.remove('hidden');
+        setTimeout(() => valEl?.focus(), 50);
+    }
+    closeUsernameModal() { document.getElementById('username-modal')?.classList.add('hidden'); }
+    async submitUsernameModal() {
+        const nuevo = (document.getElementById('username-value')?.value || '').trim();
+        if (!nuevo) { this.showToast('Escribe un nombre.', 'error'); return; }
+        this.data.userName = nuevo;
+        await this.saveToCloud();
+        const disp = document.getElementById('user-email-display');
+        if (disp) disp.textContent = this.data.userName;
+        this.closeUsernameModal();
+        this.showToast('Nombre de usuario actualizado', 'success');
+        if (!document.getElementById('tab-ranking')?.classList.contains('hidden')) this.renderRankingTable();
+        if (!document.getElementById('tab-gimnasio')?.classList.contains('hidden')) this.renderGymTopGlobal();
+    }
+    async cambiarUsername() { this.openUsernameModal(); }
+
+    // --- Guardar rutina (modal; antes prompt()) ---
+    openRoutineModal() {
+        const valEl = document.getElementById('routine-name');
+        if (valEl) valEl.value = (document.getElementById('gym-nombre')?.value || '').trim();
+        document.getElementById('routine-modal')?.classList.remove('hidden');
+        setTimeout(() => valEl?.focus(), 50);
+    }
+    closeRoutineModal() { document.getElementById('routine-modal')?.classList.add('hidden'); }
+    async submitRoutineModal() {
+        const nombre = (document.getElementById('routine-name')?.value || '').trim();
+        if (!nombre) { this.showToast('Escribe un nombre para la rutina.', 'error'); return; }
+        const ejercicios = [];
+        document.querySelectorAll('#gym-ejercicios-container .gym-ex-card').forEach(card => {
+            const ejNombre = card.querySelector('.gym-ej-nombre').value;
+            const rest = card.querySelector('.gym-ex-rest')?.value || '90';
+            const tipo = this.cardExerciseType(card);
+            const numRows = card.querySelectorAll('.serie-row').length || 3;
+            ejercicios.push({
+                ejercicio: ejNombre,
+                rest,
+                tipo,
+                series: Array.from({ length: numRows }, () => tipo === 'tiempo' ? { tiempoSeg: '' } : { kg: '', reps: '' })
+            });
+        });
+        if (ejercicios.length === 0) { this.showToast('Añade al menos un ejercicio.', 'error'); return; }
+        if (!this.data.customRoutines) this.data.customRoutines = [];
+        this.data.customRoutines.push({ nombre, ejercicios });
+        await this.saveToCloud();
+        this.closeRoutineModal();
+        this.renderCustomRoutinesDropdown();
+        this.showToast(`Plantilla "${nombre}" guardada`, 'success');
+    }
 
     // RONDA 4.1: picker de ejercicios en hoja inferior (bottom-sheet).
     // Escribe en el MISMO estado que el <select> (oculto): cambia su valor
@@ -3063,21 +3308,38 @@ class AthleticsApp {
         this.switchTab(tabFor[type]);
         if (type === 'especifico') {
             document.getElementById('esp-fecha').value = item.fecha || '';
-            document.getElementById('esp-disciplina').value = item.disciplina || '';
+            const discSel = document.getElementById('esp-disciplina');
+            const known = ['Jabalina', 'Velocidad', 'Saltos', 'Lanzamientos', 'Fondo', 'Fuerza', 'Técnica general'];
+            if (discSel) discSel.value = known.includes(item.disciplina) ? item.disciplina : 'Otra';
+            const otraEl = document.getElementById('esp-disciplina-otra');
+            if (otraEl) otraEl.value = known.includes(item.disciplina) ? '' : (item.disciplina || '');
+            this.onEspDisciplinaChange();
             document.getElementById('esp-rpe').value = item.rpe || '';
-            document.getElementById('esp-contenido').value = item.contenido || '';
+            document.getElementById('esp-tipo').value = item.tipo || '';
+            document.getElementById('esp-duracion').value = item.duracionMin ?? '';
+            document.getElementById('esp-foco').value = item.foco || '';
+            document.getElementById('esp-viento').value = item.viento || '';
+            document.getElementById('esp-clima').value = item.clima || '';
+            document.getElementById('esp-calentamiento').value = item.calentamiento || '';
+            document.getElementById('esp-principal').value = item.principal || item.contenido || '';
+            document.getElementById('esp-vuelta').value = item.vuelta || '';
             document.getElementById('esp-notas').value = item.notas || '';
             this.markEditing('form-especifico');
             document.getElementById('form-especifico')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         } else if (type === 'tests') {
             if (item.tipo === 'gimnasio') {
                 this.setTestType('gimnasio');
+                this._editingTestVerified = item.verificado === true;
                 document.getElementById('test-gym-fecha').value = item.fecha || '';
                 const sel = document.getElementById('test-gym-ejercicio');
                 if (sel && item.ejercicio && !this.data.ejerciciosCatalogo.includes(item.ejercicio)) this.data.ejerciciosCatalogo.push(item.ejercicio);
                 if (sel) sel.value = item.ejercicio || '';
-                document.getElementById('test-gym-peso').value = item.peso ?? '';
-                document.getElementById('test-gym-reps').value = item.reps ?? '';
+                // Verificado: el peso ES el 1RM real. Estimado antiguo: se
+                // conserva peso+reps para recalcular con Epley al guardar.
+                document.getElementById('test-gym-peso').value = item.verificado === true ? (item.resultado ?? item.peso ?? '') : (item.peso ?? '');
+                document.getElementById('test-gym-reps').value = item.verificado === true ? 1 : (item.reps ?? '');
+                const notasEl = document.getElementById('test-gym-notas');
+                if (notasEl) notasEl.value = item.notas || '';
                 this.markEditing('form-test-gym');
             } else {
                 this.setTestType('lanzamientos');
@@ -3169,6 +3431,7 @@ class AthleticsApp {
             tests: arr(obj.tests, 'tests'),
             competiciones: arr(obj.competiciones, 'competiciones'),
             rmBase: objField(obj.rmBase, 'rmBase'),
+            rmManual: objField(obj.rmManual, 'rmManual'),
             ejerciciosCatalogo: mergeCatalogue(obj.ejerciciosCatalogo),
             customRoutines: arr(obj.customRoutines, 'customRoutines'),
             arcadeRecords: objField(obj.arcadeRecords, 'arcadeRecords')
@@ -3236,7 +3499,7 @@ class AthleticsApp {
             catch (e) { this.showToast(e.message, 'error'); input.value = ''; return; }
             const { merged, counts } = mergeBackupSections(this.data, partial);
             const countsTxt = Object.entries(counts).map(([k, c]) => `${k}: +${c.added} nuevos, ${c.updated} actualizados`).join(' · ');
-            const ok = confirm(`Importar copia PARCIAL (fusionar, sin borrar nada)?\n\n${countsTxt}\n\nLos registros del archivo se añaden o actualizan por id; el resto de tus datos no se toca. ¿Continuar?`);
+            const ok = await this.showConfirm({ title: 'Importar copia parcial', message: `Fusionar, sin borrar nada. ${countsTxt}. Los registros del archivo se añaden o actualizan por id; el resto de tus datos no se toca.`, confirmText: 'Fusionar copia' });
             if (!ok) { input.value = ''; return; }
             this.data = merged;
             await this.saveToCloud();
@@ -3249,7 +3512,7 @@ class AthleticsApp {
         try { data = this.validateBackupData(parsed); }
         catch (e) { this.showToast(e.message, 'error'); input.value = ''; return; }
         const counts = `específico: ${data.especifico.length}, gimnasio: ${data.gym.length}, tests: ${data.tests.length}, competiciones: ${data.competiciones.length}`;
-        const ok = confirm(`Restaurar copia de seguridad (${counts})?\n\nATENCIÓN: esto SOBRESCRIBIRÁ tus datos actuales en la nube con los del archivo. Esta acción no se puede deshacer. ¿Continuar?`);
+        const ok = await this.showConfirm({ title: 'Restaurar copia de seguridad', message: `Copia con ${counts}. ATENCIÓN: esto SOBRESCRIBIRÁ tus datos actuales en la nube con los del archivo. Esta acción no se puede deshacer.`, confirmText: 'Restaurar y sobrescribir', danger: true });
         if (!ok) { input.value = ''; return; }
         this.data = data;
         // La copia completa sustituye todos los datos: es seguro guardar.
@@ -3289,6 +3552,7 @@ class AthleticsApp {
                     tests: d.tests||[], 
                     competiciones: d.competiciones||[], 
                     rmBase: d.rmBase||{},
+                    rmManual: d.rmManual||{},
                     ejerciciosCatalogo: mergeCatalogue(d.ejerciciosCatalogo),
                     customRoutines: d.customRoutines || [],
                     arcadeRecords: d.arcadeRecords || {}
@@ -3348,22 +3612,89 @@ class AthleticsApp {
         }
     }
 
+    // RONDA 4.3: especifico profesional. Campos nuevos OPCIONALES
+    // (tipo, duracionMin, foco, viento, clima, bloques). Los campos
+    // antiguos (fecha, disciplina, rpe, contenido, notas) no cambian y
+    // `contenido` se construye con los 3 bloques para que el historial
+    // antiguo y el nuevo se lean igual.
+    espDisciplinaOf(item) {
+        return (item && item.disciplina) || '';
+    }
+    onEspDisciplinaChange() {
+        const sel = document.getElementById('esp-disciplina');
+        const otra = document.getElementById('esp-disciplina-otra');
+        if (otra) otra.classList.toggle('hidden', !sel || sel.value !== 'Otra');
+    }
+    async applyEspTemplate() {
+        const key = document.getElementById('esp-plantilla')?.value || '';
+        const tpl = ESP_TEMPLATES[key];
+        if (!tpl) { this.showToast('Elige una plantilla primero.', 'error'); return; }
+        const hasContent = ['esp-calentamiento', 'esp-principal', 'esp-vuelta'].some(id => (document.getElementById(id)?.value || '').trim());
+        if (hasContent) {
+            const ok = await this.showConfirm({ title: '¿Cargar plantilla?', message: 'Se sustituirán los bloques de calentamiento, parte principal y vuelta a la calma que ya has escrito.', confirmText: 'Cargar plantilla' });
+            if (!ok) return;
+        }
+        document.getElementById('esp-calentamiento').value = tpl.calentamiento;
+        document.getElementById('esp-principal').value = tpl.principal;
+        document.getElementById('esp-vuelta').value = tpl.vuelta;
+        const disc = document.getElementById('esp-disciplina');
+        if (disc && ESP_TEMPLATES[key]) disc.value = key;
+        this.onEspDisciplinaChange();
+        this.showToast(`Plantilla de ${key} cargada`, 'success');
+    }
+    repeatLastEspSession() {
+        const discSel = document.getElementById('esp-disciplina')?.value || '';
+        const disc = discSel === 'Otra' ? (document.getElementById('esp-disciplina-otra')?.value || '').trim() : discSel;
+        const list = (this.data.especifico || []).filter(x => !disc || x.disciplina === disc);
+        const last = list[0];
+        if (!last) { this.showToast('No hay ninguna sesión anterior de esa disciplina.', 'error'); return; }
+        const today = new Date().toISOString().split('T')[0];
+        document.getElementById('esp-fecha').value = today;
+        document.getElementById('esp-rpe').value = last.rpe ?? 8;
+        document.getElementById('esp-tipo').value = last.tipo || '';
+        document.getElementById('esp-duracion').value = last.duracionMin ?? '';
+        document.getElementById('esp-foco').value = last.foco || '';
+        document.getElementById('esp-viento').value = last.viento || '';
+        document.getElementById('esp-clima').value = last.clima || '';
+        document.getElementById('esp-calentamiento').value = last.calentamiento || '';
+        document.getElementById('esp-principal').value = last.principal || last.contenido || '';
+        document.getElementById('esp-vuelta').value = last.vuelta || '';
+        document.getElementById('esp-notas').value = last.notas || '';
+        this.showToast(`Última sesión de ${last.disciplina} cargada como base`, 'success');
+    }
+    setEspFilterDisc(v) { this.espFilterDisc = v || 'todas'; this.renderEspecificoList(); }
+    setEspFilterWeek(v) { this.espFilterWeek = v || 'todas'; this.renderEspecificoList(); }
     async saveEspecifico() {
-        // RONDA 4.1 (bug 13): no guardar sesiones especificas vacias.
-        const disciplina = document.getElementById('esp-disciplina').value.trim();
-        const contenido = document.getElementById('esp-contenido').value.trim();
+        const discSel = document.getElementById('esp-disciplina').value;
+        const disciplina = discSel === 'Otra'
+            ? (document.getElementById('esp-disciplina-otra')?.value || '').trim()
+            : discSel;
+        const calentamiento = (document.getElementById('esp-calentamiento')?.value || '').trim();
+        const principal = (document.getElementById('esp-principal')?.value || '').trim();
+        const vuelta = (document.getElementById('esp-vuelta')?.value || '').trim();
+        const contenido = buildEspContenido({ calentamiento, principal, vuelta });
         if (!disciplina || !contenido) {
-            this.showToast('Falta la disciplina y el contenido de la sesión específica.', 'error');
+            this.showToast('Falta la disciplina y la parte principal de la sesión.', 'error');
             return;
         }
+        const duracionMin = parseInt(document.getElementById('esp-duracion')?.value);
         const wasEditing = this.editing.type === 'especifico';
         const nuevo = {
             id: wasEditing ? this.editing.id : Date.now().toString(),
             fecha: document.getElementById('esp-fecha').value,
-            disciplina: document.getElementById('esp-disciplina').value,
+            disciplina,
             rpe: document.getElementById('esp-rpe').value,
-            contenido: document.getElementById('esp-contenido').value,
-            notas: document.getElementById('esp-notas').value
+            contenido,
+            notas: document.getElementById('esp-notas').value,
+            // Campos nuevos OPCIONALES (documentos antiguos no los tienen).
+            ...(calentamiento ? { calentamiento } : {}),
+            ...(principal ? { principal } : {}),
+            ...(vuelta ? { vuelta } : {}),
+            ...((document.getElementById('esp-tipo')?.value || '') ? { tipo: document.getElementById('esp-tipo').value } : {}),
+            ...(!isNaN(duracionMin) && duracionMin > 0 ? { duracionMin } : {}),
+            ...((document.getElementById('esp-foco')?.value || '').trim() ? { foco: document.getElementById('esp-foco').value.trim() } : {}),
+            ...((document.getElementById('esp-viento')?.value || '').trim() ? { viento: document.getElementById('esp-viento').value.trim() } : {}),
+            ...((document.getElementById('esp-clima')?.value || '').trim() ? { clima: document.getElementById('esp-clima').value.trim() } : {})
         };
         if (wasEditing) {
             const i = this.data.especifico.findIndex(x => x.id === this.editing.id);
@@ -3371,6 +3702,9 @@ class AthleticsApp {
         } else this.data.especifico.unshift(nuevo);
         await this.saveToCloud();
         document.getElementById('form-especifico')?.reset();
+        // El reset deja la disciplina en su valor por defecto; oculta el
+        // campo "Otra" si se habia mostrado.
+        this.onEspDisciplinaChange();
         if (wasEditing) this.clearEditUI();
         this.showToast(wasEditing ? "Sesión específica actualizada" : "Sesión específica guardada", 'success');
         this.renderAll();
@@ -3461,7 +3795,8 @@ class AthleticsApp {
             // La sesion vieja se quito arriba para calcular: si no se
             // guarda nada, se restaura en memoria (no se llego a subir).
             if (oldGymSession) { this.data.gym.unshift(oldGymSession); this.recomputeRmBaseFor(oldGymExercises); }
-            return alert("Añade al menos un ejercicio con al menos una serie con datos (kilos/reps o tiempo).");
+            this.showToast("Añade al menos un ejercicio con al menos una serie con datos (kilos/reps o tiempo).", "error");
+            return;
         }
 
         const fechaVal = document.getElementById('gym-fecha').value;
@@ -3521,34 +3856,64 @@ class AthleticsApp {
         });
     }
 
+    // RONDA 4.3: "Verificar 1RM real". El 1RM estimado ya se calcula
+    // solo desde las series (Epley) y se ve en Rangos, asi que aqui no
+    // se crea otro estimado: se registra un maximo levantado de verdad.
+    // El resultado es el kg levantado (reps = 1). Al guardar, rmBase
+    // sube como maximo (nunca baja por un intento fallido) y, si se edita
+    // un verificado a la baja o se borra, recomputeRmBaseFor lo ajusta.
+    // Los tests estimados antiguos (verificado != true) se conservan y
+    // se pueden editar con su formula Epley original.
     async saveTestGym() {
         const ejercicio = document.getElementById('test-gym-ejercicio').value;
         const peso = parseFloat(document.getElementById('test-gym-peso').value);
-        const reps = parseInt(document.getElementById('test-gym-reps').value);
-        // MEJORA-V2: sin peso/reps validos se guardaba un 1RM NaN en rmBase.
-        if (isNaN(peso) || isNaN(reps) || peso <= 0 || reps <= 0) return alert("Introduce un peso y unas repeticiones válidos.");
-        const rmEstimado = Math.round(peso * (1 + 0.0333 * reps));
-
+        const repsRaw = document.getElementById('test-gym-reps')?.value;
+        const reps = repsRaw ? parseInt(repsRaw) : 1;
+        const notas = (document.getElementById('test-gym-notas')?.value || '').trim();
+        if (isNaN(peso) || peso <= 0) { this.showToast('Introduce el peso levantado en kg.', 'error'); return; }
         const wasEditing = this.editing.type === 'tests';
         const oldTest = wasEditing ? (this.data.tests || []).find(x => x.id === this.editing.id) : null;
-        this.data.rmBase[ejercicio] = rmEstimado;
+        const legacyEstimated = wasEditing && oldTest && oldTest.verificado !== true && reps > 1 && !isNaN(reps);
+        let resultado, verificado;
+        if (legacyEstimated) {
+            resultado = Math.round(peso * (1 + 0.0333 * reps));
+            verificado = false;
+        } else {
+            resultado = Math.round(peso * 10) / 10;
+            verificado = true;
+        }
         const nuevo = {
             id: wasEditing ? this.editing.id : Date.now().toString(), tipo: 'gimnasio', fecha: document.getElementById('test-gym-fecha').value,
-            ejercicio, peso, reps, resultado: rmEstimado
+            ejercicio, peso, reps: legacyEstimated ? reps : 1, resultado, verificado,
+            ...(notas ? { notas } : {})
         };
         if (wasEditing) {
             const i = this.data.tests.findIndex(x => x.id === this.editing.id);
             if (i >= 0) this.data.tests[i] = nuevo; else this.data.tests.unshift(nuevo);
-            // RONDA 4.1 (bug 7): al editar un test a la baja, el rmBase se
-            // recalcula con gym + tests (la asignacion de arriba es un max
-            // provisional; el recomputo lo ajusta a la baja si toca).
-            this.recomputeRmBaseFor([...new Set([ejercicio, oldTest?.ejercicio].filter(Boolean))]);
         } else this.data.tests.unshift(nuevo);
+        // El 1RM verificado/estimado entra en rmBase como maximo; el
+        // recomputo posterior lo baja si el test se edita o se borra.
+        if (resultado > (this.data.rmBase[ejercicio] || 0)) this.data.rmBase[ejercicio] = resultado;
+        if (wasEditing) this.recomputeRmBaseFor([...new Set([ejercicio, oldTest?.ejercicio].filter(Boolean))]);
         await this.saveToCloud();
         document.getElementById('form-test-gym')?.reset();
         if (wasEditing) this.clearEditUI();
-        this.showToast(`Test ${wasEditing ? 'actualizado' : 'guardado'}: 1RM de ${ejercicio} = ${rmEstimado} kg`, 'success');
+        this.showToast(verificado ? `1RM real verificado: ${ejercicio} = ${resultado} kg` : `Test actualizado: 1RM estimado de ${ejercicio} = ${resultado} kg`, 'success');
         this.renderAll();
+    }
+
+    // RONDA 4.3: entrada rapida a verificar un 1RM real desde Rangos o
+    // desde el aviso de Tests (sin pasar por el formulario de estimados).
+    openVerify1RM(ejercicio = '') {
+        this.switchTab('tests');
+        this.setTestType('gimnasio');
+        if (ejercicio) {
+            const sel = document.getElementById('test-gym-ejercicio');
+            if (sel && !this.data.ejerciciosCatalogo.includes(ejercicio)) this.data.ejerciciosCatalogo.push(ejercicio);
+            if (sel) sel.value = ejercicio;
+        }
+        document.getElementById('form-test-gym')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        document.getElementById('test-gym-peso')?.focus();
     }
 
     async saveTestLanzamiento() {
@@ -3557,7 +3922,7 @@ class AthleticsApp {
         document.querySelectorAll('.test-lanz-val').forEach(inp => {
             if(!isNaN(parseFloat(inp.value))) intentos.push(parseFloat(inp.value));
         });
-        if(intentos.length === 0) return alert("Introduce al menos una marca.");
+        if (intentos.length === 0) { this.showToast("Introduce al menos una marca.", "error"); return; }
 
         const max = Math.max(...intentos);
         const prom = (intentos.reduce((a,b)=>a+b,0)/intentos.length).toFixed(2);
@@ -3634,7 +3999,8 @@ class AthleticsApp {
     }
 
     async deleteItem(type, id) {
-        if(confirm("¿Eliminar registro permanentemente?")) {
+        const ok = await this.showConfirm({ title: '¿Eliminar registro?', message: 'Se eliminará permanentemente y no se puede deshacer.', confirmText: 'Eliminar', danger: true });
+        if (ok) {
             if (this.editing.type === type && this.editing.id === id) this.clearEditUI();
             // RONDA 4.1 (bug 7): al borrar, el rmBase de esos ejercicios
             // se recalcula con lo que queda (puede bajar).
@@ -3699,17 +4065,48 @@ class AthleticsApp {
     renderEspecificoList() {
         const c = document.getElementById('lista-especifico');
         if (!c) return;
-        const items = this.filterItems(this.data.especifico, this.filters.especifico, ['disciplina', 'contenido', 'notas', 'fecha']);
-        if(!this.data.especifico.length) return c.innerHTML = this.emptyStateHTML('Aún no hay sesiones específicas. Registra la primera con el formulario de arriba.', 'Ir al formulario', "document.getElementById('form-especifico').scrollIntoView({behavior:'smooth'})");
-        if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', 'Limpiar búsqueda', "document.getElementById('filter-especifico').value=''; app.setFilter('especifico','')", 'search-x', 'Sin resultados');
-        c.innerHTML = items.map(item => `
+        // RONDA 4.3: opciones del filtro de disciplina (disciplinas reales).
+        const discSel = document.getElementById('filter-esp-disciplina');
+        if (discSel) {
+            const discs = [...new Set((this.data.especifico || []).map(x => x.disciplina).filter(Boolean))].sort();
+            const cur = this.espFilterDisc || 'todas';
+            discSel.innerHTML = '<option value="todas">Todas las disciplinas</option>' + discs.map(d => `<option value="${escapeHtml(d)}" ${d === cur ? 'selected' : ''}>${escapeHtml(d)}</option>`).join('');
+        }
+        const all = this.data.especifico || [];
+        let items = this.filterItems(all, this.filters.especifico, ['disciplina', 'contenido', 'notas', 'fecha', 'tipo', 'foco']);
+        if (this.espFilterDisc && this.espFilterDisc !== 'todas') items = items.filter(x => x.disciplina === this.espFilterDisc);
+        if (this.espFilterWeek && this.espFilterWeek !== 'todas') items = items.filter(x => espInWeek(x.fecha, this.espFilterWeek));
+        // RONDA 4.3: estadisticas simples del filtro actual.
+        const statsEl = document.getElementById('esp-stats');
+        if (statsEl) {
+            const rpes = items.map(x => parseFloat(x.rpe)).filter(v => !isNaN(v));
+            const mins = items.reduce((a, x) => a + (parseFloat(x.duracionMin) || 0), 0);
+            const rpeMedio = rpes.length ? (rpes.reduce((a, b) => a + b, 0) / rpes.length).toFixed(1) : '--';
+            const stat = (label, val) => `<div class="bg-[#1f1f23] rounded-lg border border-zinc-800 py-2.5 px-2"><div class="text-base font-black text-white">${val}</div><div class="text-[10px] uppercase font-bold text-zinc-500">${label}</div></div>`;
+            statsEl.innerHTML = stat('Sesiones', items.length) + stat('RPE medio', rpeMedio) + stat('Minutos', mins > 0 ? mins : '--');
+        }
+        if(!all.length) return c.innerHTML = this.emptyStateHTML('Aún no hay sesiones específicas. Registra la primera con el formulario de arriba.', 'Ir al formulario', "document.getElementById('form-especifico').scrollIntoView({behavior:'smooth'})");
+        if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esos filtros.', 'Limpiar filtros', "app.setEspFilterDisc('todas'); app.setEspFilterWeek('todas'); document.getElementById('filter-especifico').value=''; app.setFilter('especifico','')", 'search-x', 'Sin resultados');
+        c.innerHTML = items.map(item => {
+            const chips = [];
+            if (item.tipo) chips.push(escapeHtml(item.tipo));
+            if (item.duracionMin) chips.push(`${item.duracionMin} min`);
+            if (item.foco) chips.push(`Foco: ${escapeHtml(item.foco)}`);
+            if (item.viento) chips.push(`Viento ${escapeHtml(item.viento)}`);
+            if (item.clima) chips.push(escapeHtml(item.clima));
+            const body = (item.calentamiento || item.principal || item.vuelta)
+                ? ['calentamiento', 'principal', 'vuelta'].filter(k => item[k]).map(k => `<p class="text-sm text-zinc-300 whitespace-pre-line"><span class="text-[10px] uppercase font-bold text-zinc-500">${k === 'principal' ? 'Parte principal' : k === 'vuelta' ? 'Vuelta a la calma' : 'Calentamiento'}: </span>${escapeHtml(item[k])}</p>`).join('')
+                : `<p class="text-sm text-zinc-300 whitespace-pre-line">${escapeHtml(item.contenido)}</p>`;
+            return `
             <div class="bg-[#1f1f23] p-4 rounded-lg border border-zinc-800/60 flex justify-between items-start">
                 <div>
-                    <div class="flex gap-2 items-center mb-1.5">
+                    <div class="flex gap-2 items-center mb-1.5 flex-wrap">
                         <span class="text-xs font-bold text-amber-500 uppercase">${escapeHtml(item.disciplina)}</span>
                         <span class="text-xs text-zinc-500 border-l border-zinc-700 pl-2">${item.fecha}</span>
+                        <span class="text-xs text-zinc-500">RPE ${escapeHtml(item.rpe)}</span>
                     </div>
-                    <p class="text-sm text-zinc-300 whitespace-pre-line">${escapeHtml(item.contenido)}</p>
+                    ${chips.length ? `<p class="text-[11px] text-zinc-400 mb-2">${chips.join(' · ')}</p>` : ''}
+                    ${body}
                     ${item.notas ? `<p class="text-xs text-zinc-500 italic mt-2 flex items-center gap-1"><i data-lucide="message-square" class="w-3 h-3"></i> ${escapeHtml(item.notas)}</p>` : ''}
                 </div>
                 <div class="flex items-start gap-1 shrink-0">
@@ -3717,7 +4114,7 @@ class AthleticsApp {
                     <button onclick="app.deleteItem('especifico', '${item.id}')" class="text-xs text-red-500 hover:text-red-400 p-2" title="Eliminar sesión" aria-label="Eliminar sesión"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
                 </div>
             </div>
-        `).join('');
+        `;}).join('');
     }
 
     renderGymList() {
@@ -3790,24 +4187,20 @@ class AthleticsApp {
         `;}).join('');
     }
 
-    async editarRM(ej) {
-        const current = this.getBest1RMForExercise(ej);
-        const v = prompt(`Nuevo 1RM para ${ej} (kg):`, current || '');
-        if(v && !isNaN(parseFloat(v))) { this.data.rmBase[ej] = parseFloat(v); this._manualRmBase.add(ej); await this.saveToCloud(); this.renderAll(); }
-    }
 
     renderTestsList() {
         const c = document.getElementById('lista-tests');
         if (!c) return;
-        const items = this.filterItems(this.data.tests, this.filters.tests, ['ejercicio', 'subtipo', 'fecha', 'resultado']);
-        if(!this.data.tests.length) return c.innerHTML = this.emptyStateHTML('Aún no hay tests registrados. Registra el primero con el formulario de arriba.', 'Ir al formulario', "document.getElementById('form-test-gym').scrollIntoView({behavior:'smooth'})");
+        const items = this.filterItems(this.data.tests, this.filters.tests, ['ejercicio', 'subtipo', 'fecha', 'resultado', 'notas']);
+        if(!this.data.tests.length) return c.innerHTML = this.emptyStateHTML('Aún no hay tests registrados. Registra el primero con el formulario de arriba.', 'Ir al formulario', "document.getElementById('form-test-lanz').scrollIntoView({behavior:'smooth'})");
         if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', 'Limpiar búsqueda', "document.getElementById('filter-tests').value=''; app.setFilter('tests','')", 'search-x', 'Sin resultados');
         c.innerHTML = items.map(item => `
             <div class="bg-[#1f1f23] p-4 rounded-lg border border-zinc-800 flex justify-between items-center">
                 <div>
-                    <span class="text-[10px] text-zinc-500 font-medium">${item.fecha} - ${item.tipo === 'gimnasio'?'FUERZA (1RM)':'LANZAMIENTOS / CAMPO'}</span>
+                    <span class="text-[10px] text-zinc-500 font-medium">${item.fecha} - ${item.tipo === 'gimnasio' ? (item.verificado === true ? '✓ 1RM REAL VERIFICADO' : 'FUERZA (1RM ESTIMADO)') : 'LANZAMIENTOS / CAMPO'}</span>
                     <h4 class="text-sm font-bold text-white mt-1">${item.tipo === 'gimnasio' ? escapeHtml(item.ejercicio) : escapeHtml(item.subtipo)}</h4>
                     <p class="text-sm text-amber-500 font-extrabold mt-0.5">${item.tipo === 'gimnasio'?`${item.resultado} kg`:`${item.resultado} m`}</p>
+                    ${item.notas ? `<p class="text-xs text-zinc-400 mt-1">${escapeHtml(item.notas)}</p>` : ''}
                     ${item.tipo === 'lanzamientos' ? `<p class="text-[10px] text-zinc-500 mt-1.5 leading-tight">Promedio: ${item.promedio}m <br> Intentos: ${item.intentos.join(', ')}</p>` : ''}
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
