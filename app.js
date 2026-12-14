@@ -451,18 +451,18 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.12 · 14 dic 2026';
+const APP_VERSION = 'v4.13 · 14 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
-// anterior; la notificacion se actualiza como mucho cada 5 s (Android
-// limita la frecuencia y el SW no puede contar cada segundo de forma
-// fiable: la cuenta exacta vive en la barra de la app).
+// anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
+// y en silencio; Android puede agrupar o retrasar el repintado en
+// segundo plano, asi que la cuenta exacta vive en la barra de la app.
 const REST_NOTIF_TAG = 'athletics-pro-rest';
 const REST_NOTIF_ASKED_KEY = 'athleticsPro_restNotifAsked_v1';
-const REST_NOTIF_UPDATE_STEP_S = 5;
+const REST_NOTIF_UPDATE_STEP_S = 1;
 function restNotifBucket(remainingSec) {
     return Math.ceil(Math.max(0, remainingSec || 0) / REST_NOTIF_UPDATE_STEP_S);
 }
-// ¿Toca actualizar la notificacion? Solo cuando cambia el tramo de 5 s
+// ¿Toca actualizar la notificacion? Solo cuando cambia el segundo
 // (o se fuerza, p. ej. al pausar, ajustar o terminar el descanso).
 function shouldUpdateRestNotif(lastBucket, remainingSec, force) {
     return !!force || restNotifBucket(remainingSec) !== lastBucket;
@@ -486,6 +486,255 @@ const EXERCISE_GROUP_MAP = {};
 Object.entries(EXERCISE_GROUPS).forEach(([g, list]) => list.forEach(e => { EXERCISE_GROUP_MAP[e] = g; }));
 // Catálogo base: los 7 originales + habituales de atletismo/fuerza.
 const BASE_EXERCISES = GROUP_ORDER.flatMap(g => EXERCISE_GROUPS[g]);
+
+// ==========================================
+// RONDA 4.13: tecnica animada por PATRONES de movimiento.
+// Figura anatomica 3D oscura estilo Symmetry (musculatura realista,
+// pantalon blanco, discos claros, zonas trabajadas en voltio) en
+// video generado directamente, fluido y en bucle sin corte, desde
+// el punto de vista que mejor ensena la tecnica de cada ejercicio.
+// Cada patron lleva su asset technique-*.js y se carga solo al
+// abrir el panel. Hechos: sentadilla, press banca, remo con barra,
+// dominadas, press militar, peso muerto, bulgara, elevaciones
+// laterales, extension de triceps, hip thrust, prensa de
+// piernas, plancha, jalon al pecho, curl de biceps, fondos
+// en paralelas, face pull, curl martillo, extension de
+// cuadriceps y peso muerto rumano (hip thrust rehecho en la
+// tanda 5: espalda encima del borde del banco, gluteo en
+// voltio e isquios en verde menor). Remo y press militar
+// quedan senalados para rehacer: los reintentos salieron peor.
+// ==========================================
+const TECHNIQUE_PATTERNS = {
+    sentadilla: {
+        title: 'Sentadilla',
+        asset: './technique-squat.js', videoVar: 'TECHNIQUE_SQUAT_VIDEO', posterVar: 'TECHNIQUE_SQUAT_POSTER', ratio: '400 / 444',
+        durationMs: 4300,
+        cues: [
+            'Cadera atrás y abajo flexionando cadera y rodillas a la vez, hasta que los muslos queden paralelos al suelo o un poco más abajo.',
+            'Rodillas en la dirección de los pies, talones pegados al suelo.',
+            'Espalda neutra y pecho arriba; sube empujando el suelo.'
+        ],
+    },
+    banca: {
+        title: 'Press banca',
+        asset: './technique-bench.js', videoVar: 'TECHNIQUE_BENCH_VIDEO', posterVar: 'TECHNIQUE_BENCH_POSTER', ratio: '480 / 304',
+        durationMs: 3250,
+        cues: [
+            'Omóplatos juntos y pegados al banco, pies firmes en el suelo.',
+            'Baja la barra controlada hasta tocar el pecho, codos a unos 45°.',
+            'Empuja la barra hacia arriba y ligeramente hacia atrás, sin despegar el culo del banco.'
+        ],
+    },
+    remo: {
+        title: 'Remo con barra',
+        asset: './technique-remo.js', videoVar: 'TECHNIQUE_ROW_VIDEO', posterVar: 'TECHNIQUE_ROW_POSTER', ratio: '448 / 754', width: '260px',
+        durationMs: 3000,
+        cues: [
+            'Cadera atrás y torso inclinado con la espalda plana, rodillas semiflexionadas.',
+            'Tira la barra hacia el abdomen bajo llevando los codos hacia atrás, pegados al cuerpo.',
+            'Baja controlada hasta estirar los brazos sin redondear la espalda ni balancearte.'
+        ],
+    },
+    dominadas: {
+        title: 'Dominadas',
+        asset: './technique-dominadas.js', videoVar: 'TECHNIQUE_PULLUP_VIDEO', posterVar: 'TECHNIQUE_PULLUP_POSTER', ratio: '400 / 800', width: '240px',
+        durationMs: 4430,
+        cues: [
+            'Agarre algo más ancho que los hombros y cuelga con los brazos extendidos.',
+            'Sube apretando la espalda hasta pasar la barbilla por encima de la barra, sin balancearte ni dar patadas.',
+            'Baja controlado hasta extender los brazos del todo en cada repetición.'
+        ],
+    },
+    militar: {
+        title: 'Press militar',
+        asset: './technique-press-militar.js', videoVar: 'TECHNIQUE_OHP_VIDEO', posterVar: 'TECHNIQUE_OHP_POSTER', ratio: '440 / 902', width: '250px',
+        durationMs: 3370,
+        cues: [
+            'Barra a la altura de las clavículas, antebrazos verticales y glúteo y abdomen apretados.',
+            'Empuja la barra en línea recta sobre la cabeza sin arquear la espalda ni ayudarte con las piernas.',
+            'Bloquea arriba con los brazos extendidos y baja controlada hasta las clavículas.'
+        ],
+    },
+    pesoMuerto: {
+        title: 'Peso muerto',
+        asset: './technique-peso-muerto.js', videoVar: 'TECHNIQUE_DEADLIFT_VIDEO', posterVar: 'TECHNIQUE_DEADLIFT_POSTER', ratio: '448 / 784', width: '250px',
+        durationMs: 2625,
+        cues: [
+            'Barra pegada a las tibias, cadera atrás y espalda neutra, pecho arriba.',
+            'Empuja el suelo con las piernas y mantén la barra rozando muslos al subir.',
+            'Bloquea de pie apretando el glúteo, sin echar la espalda hacia atrás; baja llevando la cadera atrás.'
+        ],
+    },
+    bulgara: {
+        title: 'Sentadilla búlgara',
+        asset: './technique-bulgara.js', videoVar: 'TECHNIQUE_BULGARIAN_VIDEO', posterVar: 'TECHNIQUE_BULGARIAN_POSTER', ratio: '440 / 582', width: '280px',
+        durationMs: 4330,
+        cues: [
+            'Pie trasero apoyado en el banco y pie delantero firme, talón siempre en el suelo.',
+            'Baja en vertical con la rodilla delantera siguiendo la dirección del pie, torso ligeramente inclinado.',
+            'Sube empujando con todo el pie delantero; la pierna de atrás solo ayuda a equilibrarte.'
+        ],
+    },
+    laterales: {
+        title: 'Elevaciones laterales',
+        asset: './technique-elevaciones-laterales.js', videoVar: 'TECHNIQUE_LATERAL_VIDEO', posterVar: 'TECHNIQUE_LATERAL_POSTER', ratio: '440 / 510',
+        durationMs: 3330,
+        cues: [
+            'Mancuernas a los lados, codos ligeramente flexionados y torso quieto.',
+            'Sube los brazos por los lados, ligeramente por delante del cuerpo, guiando con los codos hasta la altura de los hombros y sin encogerlos hacia las orejas.',
+            'Baja controlado hasta casi tocar los muslos, sin balancearte ni ayudarte con impulso.'
+        ],
+    },
+    triceps: {
+        title: 'Extensión de tríceps',
+        asset: './technique-extension-triceps.js', videoVar: 'TECHNIQUE_TRICEPS_VIDEO', posterVar: 'TECHNIQUE_TRICEPS_POSTER', ratio: '448 / 896', width: '240px',
+        durationMs: 3170,
+        cues: [
+            'Codos pegados al cuerpo y quietos durante todo el recorrido.',
+            'Extiende los antebrazos hacia abajo hasta bloquear, apretando el tríceps sin mover los hombros.',
+            'Deja subir controlado hasta que los antebrazos pasen un poco de la horizontal, sin separar los codos.'
+        ],
+    },
+    hipThrust: {
+        title: 'Hip thrust',
+        asset: './technique-hip-thrust.js', videoVar: 'TECHNIQUE_HIPTHRUST_VIDEO', posterVar: 'TECHNIQUE_HIPTHRUST_POSTER', ratio: '480 / 270',
+        durationMs: 3700,
+        cues: [
+            'Espalda alta encima del borde del banco, justo bajo los omóplatos, pivotando ahí sin resbalar; barra en el pliegue de la cadera.',
+            'Barbilla recogida mirando hacia las rodillas y costillas abajo, sin arquear la zona lumbar; tibias verticales arriba.',
+            'Sube hasta la línea hombros-cadera-rodillas apretando el glúteo: trabaja el glúteo y también los isquiotibiales. Baja controlado.'
+        ],
+    },
+    prensa: {
+        title: 'Prensa de piernas',
+        asset: './technique-prensa-piernas.js', videoVar: 'TECHNIQUE_LEGPRESS_VIDEO', posterVar: 'TECHNIQUE_LEGPRESS_POSTER', ratio: '480 / 320',
+        durationMs: 2375,
+        cues: [
+            'Espalda y culo pegados al respaldo, pies en el centro de la plataforma a la anchura de los hombros.',
+            'Baja flexionando las rodillas en la dirección de los pies, solo hasta donde la espalda baja no se despegue ni se redondee.',
+            'Empuja con todo el pie sin bloquear las rodillas de golpe arriba.'
+        ],
+    },
+    plancha: {
+        title: 'Plancha',
+        asset: './technique-plancha.js', videoVar: 'TECHNIQUE_PLANK_VIDEO', posterVar: 'TECHNIQUE_PLANK_POSTER', ratio: '480 / 320',
+        durationMs: 5500,
+        cues: [
+            'Antebrazos en el suelo con los codos justo debajo de los hombros.',
+            'Cuerpo en línea recta de la cabeza a los talones: cadera ni caída ni levantada, mirada al suelo.',
+            'Aprieta abdomen y glúteo como si te fueran a dar un golpe en la tripa y respira sin aguantar el aire.'
+        ],
+    },
+    jalon: {
+        title: 'Jalón al pecho',
+        asset: './technique-jalon-pecho.js', videoVar: 'TECHNIQUE_PULLDOWN_VIDEO', posterVar: 'TECHNIQUE_PULLDOWN_POSTER', ratio: '448 / 896', width: '240px',
+        durationMs: 4000,
+        cues: [
+            'Muslos sujetos bajo el rodillo y agarre prono algo más ancho que los hombros.',
+            'Pecho arriba con una ligera inclinación fija: lleva los codos abajo y atrás y la barra a la parte alta del pecho, por delante de la cara.',
+            'Deja subir la barra controlado hasta extender los brazos, sin balancear el torso.'
+        ],
+    },
+    curl: {
+        title: 'Curl de bíceps',
+        asset: './technique-curl-biceps.js', videoVar: 'TECHNIQUE_CURL_VIDEO', posterVar: 'TECHNIQUE_CURL_POSTER', ratio: '440 / 930', width: '240px',
+        durationMs: 2790,
+        cues: [
+            'De pie, mancuerna en la mano con la palma hacia arriba y el codo pegado al costado.',
+            'Sube flexionando solo el codo, sin balancear el torso ni adelantar el hombro.',
+            'Baja controlado hasta extender casi del todo, manteniendo el codo quieto en su sitio.'
+        ],
+    },
+    fondos: {
+        title: 'Fondos en paralelas',
+        asset: './technique-fondos.js', videoVar: 'TECHNIQUE_DIPS_VIDEO', posterVar: 'TECHNIQUE_DIPS_POSTER', ratio: '440 / 780', width: '260px',
+        durationMs: 4380,
+        cues: [
+            'Inclínate un poco hacia delante y baja controlado, con los codos hacia atrás y pegados al cuerpo.',
+            'Baja solo hasta que el brazo quede paralelo al suelo; si pincha el hombro, para antes.',
+            'Empuja las paralelas hacia el suelo hasta bloquear, con los hombros lejos de las orejas y sin balancear las piernas.'
+        ],
+    },
+    facePull: {
+        title: 'Face pull',
+        asset: './technique-face-pull.js', videoVar: 'TECHNIQUE_FACEPULL_VIDEO', posterVar: 'TECHNIQUE_FACEPULL_POSTER', ratio: '240 / 480', width: '240px',
+        durationMs: 2790,
+        cues: [
+            'Polea a la altura de la cara o un poco por encima, cuerda con agarre neutro y pulgares hacia ti; paso atrás con el torso firme.',
+            'Tira hacia la cara liderando con los codos altos y hacia atrás, separando las manos hasta junto a las orejas y juntando las escápulas sin encoger los hombros.',
+            'Vuelve controlado hasta extender los brazos del todo; si el torso se balancea, baja el peso.'
+        ],
+    },
+    martillo: {
+        title: 'Curl martillo',
+        asset: './technique-curl-martillo.js', videoVar: 'TECHNIQUE_HAMMER_VIDEO', posterVar: 'TECHNIQUE_HAMMER_POSTER', ratio: '442 / 1040', width: '240px',
+        durationMs: 3620,
+        cues: [
+            'Agarre neutro con la palma mirando al muslo y la muñeca recta durante todo el recorrido, sin supinar.',
+            'Codo pegado al costado y quieto: sube flexionando solo el codo, sin balancear el torso ni adelantar el hombro.',
+            'Baja controlado hasta extender casi del todo, manteniendo el agarre neutro.'
+        ],
+    },
+    extensionCuadriceps: {
+        title: 'Extensión de cuádriceps',
+        asset: './technique-extension-cuadriceps.js', videoVar: 'TECHNIQUE_LEGEXT_VIDEO', posterVar: 'TECHNIQUE_LEGEXT_POSTER', ratio: '480 / 320',
+        durationMs: 2375,
+        cues: [
+            'Espalda apoyada y rodillas alineadas con el eje de la máquina; rodillo sobre la tibia, justo encima del tobillo.',
+            'Agárrate a los laterales con el culo pegado al asiento y extiende hasta casi bloquear, apretando el cuádriceps arriba.',
+            'Baja controlado sin dejar caer el peso ni rebotar abajo.'
+        ],
+    },
+    rumano: {
+        title: 'Peso muerto rumano',
+        asset: './technique-peso-muerto-rumano.js', videoVar: 'TECHNIQUE_RDL_VIDEO', posterVar: 'TECHNIQUE_RDL_POSTER', ratio: '480 / 960', width: '250px',
+        durationMs: 3830,
+        cues: [
+            'Es una bisagra, no una sentadilla: rodillas semiflexionadas con el ángulo casi fijo y la cadera yendo atrás.',
+            'Desliza la barra pegada a muslos y tibias, espalda neutra, bajando solo hasta donde la cadera deja de ir atrás, sin buscar el suelo.',
+            'Sube empujando la cadera adelante y apretando el glúteo hasta quedar de pie, sin echar la espalda atrás.'
+        ],
+    }
+};
+function techniquePatternForExercise(name) {
+    const n = normalizeSearch(name);
+    if (n.includes('sentadilla') && !n.includes('bulgara')) return 'sentadilla';
+    if (n.includes('press banca') || n.includes('press de banca')) return 'banca';
+    if (n.includes('remo con barra')) return 'remo';
+    if (n.includes('dominada')) return 'dominadas';
+    if (n.includes('press militar')) return 'militar';
+    if (n === 'peso muerto') return 'pesoMuerto';
+    if (n.includes('bulgara')) return 'bulgara';
+    if (n.includes('elevaciones laterales')) return 'laterales';
+    if (n.includes('extension de triceps')) return 'triceps';
+    if (n.includes('hip thrust')) return 'hipThrust';
+    if (n.includes('prensa de piernas')) return 'prensa';
+    if (n === 'plancha') return 'plancha';
+    if (n.includes('jalon al pecho')) return 'jalon';
+    if (n === 'curl de biceps') return 'curl';
+    if (n.includes('fondos en paralelas')) return 'fondos';
+    if (n.includes('face pull')) return 'facePull';
+    if (n === 'curl martillo') return 'martillo';
+    if (n.includes('extension de cuadriceps')) return 'extensionCuadriceps';
+    if (n.includes('peso muerto rumano')) return 'rumano';
+    return null;
+}
+
+// Carga diferida del video de tecnica (una vez por patron).
+const _techniqueAssetPromises = {};
+function loadTechniqueAsset(pat) {
+    if (window[pat.videoVar]) return Promise.resolve();
+    if (!_techniqueAssetPromises[pat.asset]) {
+        _techniqueAssetPromises[pat.asset] = new Promise((resolve, reject) => {
+            const sc = document.createElement('script');
+            sc.src = pat.asset;
+            sc.onload = () => resolve();
+            sc.onerror = () => { delete _techniqueAssetPromises[pat.asset]; reject(new Error('technique asset')); };
+            document.head.appendChild(sc);
+        });
+    }
+    return _techniqueAssetPromises[pat.asset];
+}
 
 // ==========================================
 // RONDA 4.3: trabajo especifico profesional.
@@ -2074,7 +2323,7 @@ class AthleticsApp {
     // que una notificacion puede actualizarse y el service worker no
     // puede contar cada segundo de forma fiable (en 2º plano los
     // temporizadores se ralentizan). Por eso la notificacion se
-    // actualiza como mucho cada 5 s (tramos de REST_NOTIF_UPDATE_STEP_S)
+    // actualiza cada segundo (tramos de REST_NOTIF_UPDATE_STEP_S = 1)
     // y solo el aviso de fin es lo fiable al segundo: la cuenta exacta
     // vive siempre en la barra de la app. En el ZIP abierto como
     // file:// no hay service worker: se usa la Notification directa.
@@ -2102,7 +2351,7 @@ class AthleticsApp {
         if (asked && !fromUser) return false;
         const ok = await this.showConfirm({
             title: '¿Avisarte cuando termine el descanso?',
-            message: 'Si lo activas, al iniciar un descanso verás una notificación con el tiempo que queda (se actualiza cada 5 segundos) y otra cuando termine, aunque la app esté en segundo plano. La cuenta exacta seguirá en la barra de la app.',
+            message: 'Si lo activas, al iniciar un descanso verás una notificación con el tiempo que queda (se actualiza cada segundo) y otra cuando termine, aunque la app esté en segundo plano. La cuenta exacta seguirá en la barra de la app.',
             confirmText: 'Activar avisos',
             danger: false
         });
@@ -2150,7 +2399,7 @@ class AthleticsApp {
         if (asked) return;
         this.requestRestNotificationPermission(false);
     }
-    // Muestra o actualiza la notificacion de descanso (throttle a 5 s).
+    // Muestra o actualiza la notificacion de descanso (cada segundo).
     // options: {force} (pausa/ajuste), {paused} (texto "En pausa"),
     // {final} (aviso de fin, con sonido/vibracion fuera de aqui).
     async showRestNotification(remainingSec, { force = false, paused = false, final = false } = {}) {
@@ -2164,7 +2413,7 @@ class AthleticsApp {
             tag: REST_NOTIF_TAG, body, icon: './icon.svg', badge: './icon.svg',
             silent: !final, requireInteraction: !!final,
             // RONDA 4.12: el aviso final renotifica y vibra; la cuenta
-            // intermedia sigue silenciosa para no pitar cada 5 s.
+            // intermedia sigue silenciosa para no pitar cada segundo.
             renotify: !!final, vibrate: final ? [200, 100, 200] : undefined,
             timestamp: Date.now()
         };
@@ -2214,7 +2463,7 @@ class AthleticsApp {
                 const rem = computeRestRemaining(this.restEndTimestamp, Date.now(), false, 0);
                 if (rem <= 0) { this.finishRestTimer(); return; }
                 // RONDA 4.6: la notificacion se actualiza solo al cambiar
-                // de tramo de 5 s (ver showRestNotification).
+                // de segundo (ver showRestNotification).
                 this.showRestNotification(rem);
             }
         }, 250);
@@ -2659,6 +2908,9 @@ class AthleticsApp {
                         </button>
                     </div>
                     <span class="gym-ex-rank-pill text-[10px] font-black px-2.5 py-1 rounded-md uppercase"></span>
+                    <button type="button" onclick="app.toggleTechnique(this.closest('.gym-ex-card'))" class="gym-technique-btn hidden px-2.5 py-1 text-[11px] font-black rounded-lg border transition" aria-expanded="false">
+                        <i data-lucide="play" class="w-3.5 h-3.5"></i> Técnica
+                    </button>
                     <div class="flex items-center gap-1" role="group" aria-label="Tipo de ejercicio">
                         <button type="button" data-extype="peso" onclick="app.setCardExerciseType(this.closest('.gym-ex-card'), 'peso')" class="gym-type-btn px-2.5 py-1 text-[11px] font-black rounded-lg border transition ${mode === 'peso' ? 'bg-amber-500 text-black border-amber-500' : 'bg-zinc-800 text-zinc-300 border-zinc-700 hover:bg-zinc-700'}">Peso</button>
                         <button type="button" data-extype="tiempo" onclick="app.setCardExerciseType(this.closest('.gym-ex-card'), 'tiempo')" class="gym-type-btn px-2.5 py-1 text-[11px] font-black rounded-lg border transition ${mode === 'tiempo' ? 'bg-amber-500 text-black border-amber-500' : 'bg-zinc-800 text-zinc-300 border-zinc-700 hover:bg-zinc-700'}">Tiempo</button>
@@ -2684,6 +2936,7 @@ class AthleticsApp {
             </div>
 
             <div class="gym-rank-progress"></div>
+            <div class="gym-technique hidden" aria-live="polite"></div>
 
             <div>
                 <div class="gym-series-header grid grid-cols-12 gap-2 text-[10px] uppercase font-bold text-zinc-500 px-2 mb-1.5">
@@ -2698,6 +2951,7 @@ class AthleticsApp {
             </div>
         `;
         container.appendChild(div);
+        this.renderTechnique(div);
         safeCreateIcons();
         this.recomputePRBadges(div);
         this.updateCardRank(div);
@@ -2795,6 +3049,62 @@ class AthleticsApp {
         else { this.updateLiveGymStats(); this.scheduleDraftSave(); }
     }
 
+
+    // RONDA 4.13: panel de tecnica animada (prototipo sentadilla).
+    renderTechnique(card) {
+        if (!card) return;
+        const btn = card.querySelector('.gym-technique-btn');
+        const panel = card.querySelector('.gym-technique');
+        if (!btn || !panel) return;
+        const name = card.querySelector('.gym-ej-nombre')?.value || '';
+        const key = techniquePatternForExercise(name);
+        if (!key) { btn.classList.add('hidden'); panel.classList.add('hidden'); panel.innerHTML=''; return; }
+        const pat = TECHNIQUE_PATTERNS[key];
+        btn.classList.remove('hidden');
+        panel.dataset.pattern = key;
+        panel.innerHTML = `
+            <div class="gym-technique-fig" style="aspect-ratio:${pat.ratio}${pat.width ? `;width:min(${pat.width},100%)` : ''}" role="img" aria-label="Animación de técnica: ${pat.title}">
+                <span class="gym-technique-loading">Cargando técnica…</span>
+            </div>
+            <div class="gym-technique-text">
+                <p class="gym-technique-title">Cómo se hace: ${pat.title}</p>
+                <ul>${pat.cues.map(c=>`<li>${c}</li>`).join('')}</ul>
+            </div>`;
+        if (!panel.classList.contains('hidden')) this.startTechniqueAnim(card);
+        safeCreateIcons();
+    }
+    toggleTechnique(card) {
+        const panel = card?.querySelector('.gym-technique');
+        const btn = card?.querySelector('.gym-technique-btn');
+        if (!panel) return;
+        const open = panel.classList.toggle('hidden') === false;
+        if (btn) btn.setAttribute('aria-expanded', String(open));
+        if (open) this.startTechniqueAnim(card); else this.stopTechniqueAnim(card);
+    }
+    stopTechniqueAnim(card) {
+        const video = card?.querySelector('.gym-technique-video');
+        if (video) video.pause();
+    }
+    async startTechniqueAnim(card) {
+        const panel = card.querySelector('.gym-technique');
+        const fig = card.querySelector('.gym-technique-fig');
+        if (!panel || !fig) return;
+        const pat = TECHNIQUE_PATTERNS[panel.dataset.pattern];
+        if (!pat) return;
+        try { await loadTechniqueAsset(pat); } catch (e) {
+            fig.innerHTML = '<span class="gym-technique-loading">No se pudo cargar la animación.</span>';
+            return;
+        }
+        if (!document.body.contains(card) || panel.classList.contains('hidden')) return;
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!fig.querySelector('.gym-technique-video')) {
+            fig.innerHTML = `<video class="gym-technique-video" src="${window[pat.videoVar]}" poster="${window[pat.posterVar]}" ${reduced ? '' : 'autoplay'} muted loop playsinline preload="auto" aria-hidden="true"></video>`;
+        }
+        const video = fig.querySelector('.gym-technique-video');
+        if (reduced) { video.pause(); video.removeAttribute('autoplay'); }
+        else { const pr = video.play(); if (pr && pr.catch) pr.catch(() => {}); }
+    }
+
     onGymExerciseChange(selectEl) {
         const card = selectEl.closest('.gym-ex-card');
         const ejName = selectEl.value;
@@ -2803,6 +3113,7 @@ class AthleticsApp {
         if (label) label.textContent = ejName;
         this.recomputePRBadges(card);
         this.updateCardRank(card);
+        this.renderTechnique(card);
 
         const prevSeries = this.getPreviousSetsForExercise(ejName);
         const isTime = this.cardExerciseType(card) === 'tiempo';
