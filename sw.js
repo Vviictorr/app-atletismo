@@ -11,8 +11,10 @@
    Cache SOLO de los archivos locales de la app. Firebase, los CDN
    (Tailwind, Chart.js, Lucide, Google Fonts) y cualquier otra peticion
    pasan siempre por la red: nunca se cachea autenticacion ni datos. */
-const CACHE = 'athletics-pro-v4-12';
+const CACHE = 'athletics-pro-v4-13';
 const LOCAL_FILES = ['./index.html', './app.js', './styles.css', './manifest.json', './icon.svg'];
+// Carga diferida: no se precachea, pero una vez pedido queda en cache.
+const LAZY_FILES = ['./technique-squat.js', './technique-bench.js', './technique-remo.js', './technique-dominadas.js', './technique-press-militar.js', './technique-peso-muerto.js', './technique-bulgara.js', './technique-elevaciones-laterales.js', './technique-extension-triceps.js', './technique-hip-thrust.js', './technique-prensa-piernas.js', './technique-plancha.js', './technique-jalon-pecho.js', './technique-curl-biceps.js', './technique-fondos.js', './technique-face-pull.js', './technique-curl-martillo.js', './technique-extension-cuadriceps.js', './technique-peso-muerto-rumano.js'];
 const REST_NOTIF_TAG = 'athletics-pro-rest';
 
 self.addEventListener('install', (event) => {
@@ -52,7 +54,7 @@ self.addEventListener('fetch', (event) => {
         return;
     }
     const isLocal = url.origin === self.location.origin &&
-        LOCAL_FILES.some((f) => url.pathname.endsWith(f.replace('./', '')));
+        LOCAL_FILES.concat(LAZY_FILES).some((f) => url.pathname.endsWith(f.replace('./', '')));
     if (!isLocal) return; // Firebase / CDN / resto: red, sin cache.
     event.respondWith(networkFirst(event.request, event.request));
 });
