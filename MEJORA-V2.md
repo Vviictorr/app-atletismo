@@ -940,3 +940,52 @@ Víctor probó la 4.4 y dijo: al recargar le salía lo de "continuar entreno" (e
 - `icon.svg`: cuadrado con margen y radio 112 sobre lienzo 512, verde `#8fd31e`, rayo Lucide centrado con trazo redondeado. Favicon y apple-touch-icon con el mismo diseño.
 - Caché `athletics-pro-v4-10` y marca visible v4.10.
 - Para verlo en el escritorio: borrar el acceso/instalación vieja y volver a instalar con «Instalar app».
+
+## Ronda 4.12 (14 dic 2026) — Márgenes móvil, añadir abajo, selector pantalla completa, aviso de descanso y PR
+
+Captura de Víctor en móvil: filas de series desbordadas (ANTERIOR solapada
+con el número y cortada, check sobre reps, X al borde), cabeceras
+desalineadas/cortadas y barra de descanso fuera de pantalla por la derecha
+(«Terminar descanso» cortado, reproducido a 390px terminando en x=437).
+Causas: rejilla de 12 columnas sin poder encoger (`min-width:auto` e inputs
+anchos; `.btn-icono` mínimo 44px dentro de columnas de ~59px), Tailwind CDN
+inyectando `.grid-cols-12` DESPUÉS de styles.css y ganando a `.serie-row`
+(corregido con selectores de dos clases), y barra de descanso en una sola
+fila flex sin salto. Ahora columnas que encogen con `minmax(0,...)`, hijos
+`min-width:0`, número 30px, check 40x44, X 28x44, insignia PR flotante,
+cabeceras alineadas, «Kilos» y anterior «70 × 4», márgenes móviles menores,
+buscador/selector a línea completa, cabecera sin solapes y barra de
+descanso en dos filas (tiempo arriba; -15s/+15s/pausa/Terminar repartidos;
+«DESCANSO ACTIVO» legible en oscuro; a 360px no desaparecen -15s/+15s).
+
+A petición de Víctor en la misma ronda (sin subir todavía):
+- Botón grande «+ Añadir ejercicio» al FINAL del entreno, antes de
+  «Finalizar y Guardar»; arriba queda «+ Nuevo ejercicio».
+- Selector como página nueva estilo Symmetry: pantalla completa con flecha
+  atrás, título, buscador, grupos por parte del cuerpo y pie «+ Nuevo
+  ejercicio»; en escritorio hoja centrada de 560px. Elegir añade la tarjeta
+  al final, cierra y baja hasta ella; entreno y descanso siguen detrás y el
+  botón atrás del móvil cierra el selector (history/popstate).
+- Notificación de descanso (existía desde 4.6, no le saltaba): el permiso
+  se pedía una sola vez en la vida de la app y si lo cerraba no volvía;
+  concederlo con el descanso ya en curso no mostraba nada;
+  `getRegistration()` podía venir vacío en el primer arranque. Ahora botón
+  «Aviso en el móvil» en la propia barra mientras falte permiso (con texto
+  para ajustes si está denegado), al concederlo con descanso en curso se
+  muestra la cuenta al momento, `serviceWorker.ready` con timeout,
+  icono/badge `icon.svg`, aviso final con renotify y vibración. Límite
+  honesto: Android/PWA no actualiza cada segundo de forma fiable; cuenta
+  cada 5s y aviso final fiable.
+- PR en todas las series (Pullover 20x8 repetido): se comparaba el 1RM
+  estimado SIN redondear (25,328) contra el historial REDONDEADO (25,3),
+  así que repetir marcaba PR siempre. Ahora redondeado contra redondeado y
+  contando las series anteriores de la sesión: repetir no es PR, primera
+  vez marca una sola vez, calentamiento no marca.
+
+Pruebas en Chromium real, modo oscuro: 32/32 (390/360/escritorio, todas las
+pantallas sin desborde), 18/18 (añadir abajo, selector 390/360, descanso,
+notificación simulada «Descanso: 01:30 restantes» y aviso final) y 6/6 PR
+(20x8 x3 con historial = 0 PR; sin historial = solo la primera; superar =
+PR una vez por marca). Marca «Athletics Pro v4.12 · 14 dic 2026», caché
+`athletics-pro-v4-12`. **SIN SUBIR: ronda abierta, Víctor añadirá más cosas.**
+Datos Firebase intactos.

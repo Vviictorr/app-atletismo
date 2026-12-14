@@ -507,3 +507,150 @@ button.bg-amber-500, button.bg-emerald-500 { color: #131a15 !important; }
     #rest-timer-bar .text-zinc-400 { color: #3d4a3a !important; }
     /* RONDA 4.1: el color de la barra de progreso lo pone JS. */
 }
+
+/* ============================================================
+   RONDA 4.12 (en local, sin subir): margenes en movil.
+   Captura de Victor (14 dic): filas de series solapadas y barra
+   de descanso desbordada por la derecha. Causa: la rejilla de 12
+   columnas no podia encoger (min-width:auto en hijos, inputs de
+   numero anchos, .btn-icono con minimo 44px dentro de columnas
+   de ~59px) y la barra de descanso era una sola fila flex sin
+   salto con mas contenido minimo que pantalla.
+   ============================================================ */
+/* Filas de series: columnas que encogen de verdad, en todos los
+   anchos (en escritorio la tarjeta es ancha y no se nota). */
+.gym-series-header, .serie-row {
+    grid-template-columns: 30px minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 0.72fr) auto;
+    column-gap: 6px;
+}
+.gym-ex-card[data-ex-type="tiempo"] .gym-series-header,
+.gym-ex-card[data-ex-type="tiempo"] .serie-row {
+    grid-template-columns: 30px minmax(0, 1fr) minmax(0, 1.25fr) auto;
+}
+.gym-series-header > *, .serie-row > * { grid-column: auto !important; min-width: 0; }
+.gym-series-header { padding-left: 7px; padding-right: 7px; }
+.serie-row { position: relative; }
+.serie-row .serie-num { min-width: 30px; width: 30px; height: 38px; }
+.serie-row input { min-width: 0; width: 100%; padding-left: 2px; padding-right: 2px; }
+.serie-row .btn-serie-check { min-width: 40px; width: 40px; height: 44px; }
+.serie-row .btn-set-timer { min-width: 40px; width: 40px; height: 44px; }
+.serie-row button[aria-label="Quitar serie"] {
+    min-width: 28px; width: 28px; min-height: 44px; padding: 0;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+/* La insignia PR flota sobre la fila: no empuja el check ni la X. */
+.serie-row .serie-pr-badge { position: absolute; top: -8px; right: 34px; z-index: 2; }
+.gym-ex-card { scroll-margin-top: 150px; }
+
+@media (max-width: 640px) {
+    .gym-ex-card { padding: 12px; }
+    .gym-series-header { font-size: 9px; letter-spacing: 0.02em; }
+    /* Buscador y selector de ejercicio, cada uno en su linea. */
+    .gym-ex-controls { flex-wrap: wrap; min-width: 0 !important; }
+    .gym-ex-controls .gym-ej-search { flex: 1 1 100%; width: 100%; }
+    .gym-ex-controls .gym-ej-picker-btn { flex: 1 1 100%; min-width: 0; }
+    /* Cabecera: titulo y estado en una linea, instalar solo icono. */
+    header .install-label { display: none; }
+    #btn-install-pwa { padding: 9px 10px; }
+    header h1 { white-space: nowrap; }
+    /* Barra de descanso en dos filas: tiempo arriba, botones abajo
+       repartidos a todo el ancho, todos visibles y tocables. */
+    #rest-timer-bar { padding: 12px 14px; }
+    #rest-timer-bar .rest-inner { flex-wrap: wrap; row-gap: 10px; }
+    #rest-timer-bar .rest-info { flex: 1 1 auto; min-width: 0; }
+    #rest-timer-bar .rest-actions { order: 3; flex: 1 1 100%; }
+    #rest-timer-bar .rest-actions button { flex: 1 1 0; white-space: nowrap; }
+    #rest-timer-bar .rest-actions button:last-child { flex-grow: 1.7; }
+    #rest-timer-exercise { max-width: none; }
+}
+@media (max-width: 380px) {
+    /* Antes -15s/+15s desaparecian a este ancho; ahora caben en su
+       fila, asi que se quedan. */
+    #rest-timer-bar .rest-adjust-btn { display: block; }
+}
+
+@media (prefers-color-scheme: dark) {
+    /* En oscuro la barra es voltio: la etiqueta va en tinta legible,
+       no en verde claro sobre verde. */
+    #rest-timer-bar .rest-label { color: #131a15 !important; opacity: 0.72; }
+}
+
+/* RONDA 4.12 (correccion): Tailwind CDN inyecta sus utilidades
+   despues de este archivo; .grid-cols-12 ganaba a .serie-row y las
+   columnas quedaban a 1/12 cada una. Con dos clases gana esta. */
+.gym-ex-card .gym-series-header, .gym-ex-card .serie-row {
+    grid-template-columns: 30px minmax(0, 1.15fr) minmax(0, 1fr) minmax(0, 0.72fr) auto;
+}
+.gym-ex-card[data-ex-type="tiempo"] .gym-series-header,
+.gym-ex-card[data-ex-type="tiempo"] .serie-row {
+    grid-template-columns: 30px minmax(0, 1fr) minmax(0, 1.25fr) auto;
+}
+@media (max-width: 640px) {
+    /* Cabecera de tarjeta: controles a todo el ancho, rango y
+       Peso/Tiempo en la linea siguiente. */
+    .gym-ex-head { flex-direction: column; align-items: stretch; }
+    .gym-ex-head > div { width: 100%; }
+    .gym-ex-controls { width: 100%; }
+    .gym-ex-controls .gym-ej-search,
+    .gym-ex-controls .gym-ej-picker-btn { flex: 1 1 100%; width: 100%; }
+}
+
+/* RONDA 4.12: selector de ejercicios a pantalla completa (Symmetry).
+   En escritorio sigue siendo una hoja centrada con maximo de ancho. */
+#exercise-picker-sheet { background: var(--bg); }
+#exercise-picker-sheet .picker-sheet {
+    position: absolute; inset: 0;
+    height: 100dvh; max-height: 100dvh;
+    border-radius: 0; padding: 0;
+    display: flex; flex-direction: column;
+    background: var(--bg);
+}
+.picker-topbar {
+    display: flex; align-items: center; gap: 8px;
+    padding: calc(10px + env(safe-area-inset-top, 0px)) 12px 10px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+}
+.picker-back { min-width: 48px; min-height: 48px; border-radius: 14px; }
+.picker-search-wrap { padding: 12px 16px 4px; }
+.picker-list { flex: 1; min-height: 0; }
+.picker-footer {
+    padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+    border-top: 1px solid var(--line); background: var(--surface);
+}
+.picker-row { min-height: 56px; }
+body.picker-abierto { overflow: hidden; }
+@media (min-width: 640px) {
+    #exercise-picker-sheet { background: rgba(0,0,0,0.6); display: flex; align-items: center; justify-content: center; }
+    #exercise-picker-sheet.hidden { display: none; }
+    #exercise-picker-sheet .picker-sheet {
+        position: relative; inset: auto;
+        width: min(560px, calc(100% - 32px)); height: min(88dvh, 760px);
+        border-radius: 24px; overflow: hidden;
+    }
+}
+
+@media (max-width: 640px) {
+    /* Controles de tarjeta a linea completa (buscador y selector),
+       rango y Peso/Tiempo debajo. */
+    .gym-ex-head .gym-ex-controls { flex: 1 1 100% !important; width: 100%; }
+    /* Margenes: la tarjeta del entreno y la de ejercicio respiran
+       menos en movil para que las columnas de series quepan. */
+    main { padding-left: 12px !important; padding-right: 12px !important; }
+    #tab-gimnasio .solid-card { padding: 16px 12px; }
+    .gym-ex-card { padding: 12px 10px; }
+    .serie-row button[onclick^="app.applyPrevious"] { padding-left: 2px; padding-right: 2px; font-size: 11px; }
+    /* Con descanso activo, el pie del selector queda por encima de
+       la barra de descanso, no tapado por ella. */
+    body.tiene-descanso #exercise-picker-sheet .picker-sheet { padding-bottom: 258px; }
+}
+@media (max-width: 640px) {
+    /* Con el boton de aviso son cinco: el aviso va en su propia fila
+       y los cuatro de siempre repartidos debajo. */
+    #rest-timer-bar .rest-actions { flex-wrap: wrap; }
+    #rest-timer-bar #btn-rest-notif { flex: 1 1 100%; order: -1; min-height: 44px; }
+    body.tiene-descanso #exercise-picker-sheet .picker-sheet { padding-bottom: 312px; }
+}
+@media (max-width: 400px) {
+    #rest-timer-bar .rest-actions button { font-size: 11px; padding-left: 4px; padding-right: 4px; }
+}
