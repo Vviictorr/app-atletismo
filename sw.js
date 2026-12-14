@@ -11,7 +11,7 @@
    Cache SOLO de los archivos locales de la app. Firebase, los CDN
    (Tailwind, Chart.js, Lucide, Google Fonts) y cualquier otra peticion
    pasan siempre por la red: nunca se cachea autenticacion ni datos. */
-const CACHE = 'athletics-pro-v4-11';
+const CACHE = 'athletics-pro-v4-12';
 const LOCAL_FILES = ['./index.html', './app.js', './styles.css', './manifest.json', './icon.svg'];
 const REST_NOTIF_TAG = 'athletics-pro-rest';
 
@@ -71,9 +71,9 @@ self.addEventListener('message', (event) => {
     }
     if (data.type === 'rest-done') {
         event.waitUntil(self.registration.showNotification('¡Descanso terminado!', {
-            tag: REST_NOTIF_TAG,
+            tag: REST_NOTIF_TAG, icon: './icon.svg', badge: './icon.svg',
             body: `Siguiente serie de ${data.exercise || 'Descanso'}`,
-            requireInteraction: true
+            requireInteraction: true, renotify: true, vibrate: [200, 100, 200]
         }));
         return;
     }
@@ -82,7 +82,7 @@ self.addEventListener('message', (event) => {
         const mmss = `${String(Math.floor(rem / 60)).padStart(2, '0')}:${String(rem % 60).padStart(2, '0')}`;
         event.waitUntil(self.registration.showNotification(
             data.paused ? `Descanso en pausa: ${mmss}` : `Descanso: ${mmss} restantes`,
-            { tag: REST_NOTIF_TAG, body: `${data.exercise || 'Descanso'} · la cuenta exacta está en la app`, silent: true }
+            { tag: REST_NOTIF_TAG, icon: './icon.svg', badge: './icon.svg', body: `${data.exercise || 'Descanso'} · la cuenta exacta está en la app`, silent: true }
         ));
     }
 });

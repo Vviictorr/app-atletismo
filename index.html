@@ -226,37 +226,46 @@
         </div>
     </div>
 
-    <!-- RONDA 4.1: PICKER DE EJERCICIOS (hoja inferior; en escritorio, modal centrado). -->
+    <!-- RONDA 4.12: SELECTOR DE EJERCICIOS A PANTALLA COMPLETA (estilo
+         Symmetry): pagina nueva con volver atras, buscador y grupos por
+         parte del cuerpo. El entreno y el descanso siguen corriendo
+         detras; la barra de descanso queda por encima (z-60). -->
     <div id="exercise-picker-sheet" class="hidden fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Elegir ejercicio">
-        <div class="absolute inset-0 bg-black/60" onclick="app.closeExercisePicker()"></div>
-        <div class="picker-sheet absolute bottom-0 left-0 right-0 sm:relative p-4">
-            <div class="flex items-center justify-between gap-2 mb-2">
-                <h3 class="font-black text-base">Elegir ejercicio</h3>
-                <button type="button" onclick="app.closeExercisePicker()" class="btn-icono px-3 text-xl font-black" aria-label="Cerrar">✕</button>
+        <div class="picker-sheet">
+            <div class="picker-topbar">
+                <button type="button" onclick="app.closeExercisePicker()" class="picker-back btn-icono" aria-label="Volver atrás">
+                    <i data-lucide="arrow-left" class="w-6 h-6"></i>
+                </button>
+                <h3 id="exercise-picker-title" class="font-black text-lg">Elegir ejercicio</h3>
             </div>
-            <input type="search" id="exercise-picker-search" oninput="app.renderExercisePickerList(this.value)" placeholder="Buscar ejercicio…" aria-label="Buscar ejercicio" class="w-full px-4 py-2.5 mb-1 text-sm">
-            <div id="exercise-picker-list" class="overflow-y-auto px-1 pb-2"></div>
-            <button type="button" onclick="app.openNewExerciseModal()" class="mt-2 w-full py-2.5 min-h-[48px] bg-[var(--accent-soft)] text-[var(--ink)] text-xs font-black rounded-xl border border-[var(--line)] transition">+ Nuevo ejercicio</button>
+            <div class="picker-search-wrap">
+                <input type="search" id="exercise-picker-search" oninput="app.renderExercisePickerList(this.value)" placeholder="Buscar ejercicio…" aria-label="Buscar ejercicio" class="w-full px-4 py-3 text-base">
+            </div>
+            <div id="exercise-picker-list" class="picker-list overflow-y-auto px-4 pb-4"></div>
+            <div class="picker-footer">
+                <button type="button" onclick="app.openNewExerciseModal()" class="w-full py-3 min-h-[52px] bg-[var(--accent-soft)] text-[var(--ink)] text-sm font-black rounded-xl border border-[var(--line)] transition">+ Nuevo ejercicio</button>
+            </div>
         </div>
     </div>
 
     <!-- BARRA FLOTANTE DE CUENTA ATRÁS DE DESCANSO -->
     <div id="rest-timer-bar" class="hidden fixed left-1/2 -translate-x-1/2 z-50 bg-[#141418]/95 backdrop-blur-md border border-amber-500/40 rounded-2xl shadow-2xl shadow-black/80 p-4 transition-all">
-        <div class="flex items-center justify-between gap-3">
-            <div class="flex items-center gap-3">
+        <div class="rest-inner flex items-center justify-between gap-3">
+            <div class="rest-info flex items-center gap-3">
                 <div class="w-11 h-11 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
                     <i data-lucide="timer" class="w-6 h-6"></i>
                 </div>
                 <div>
                     <div class="flex items-center gap-2">
-                        <span class="text-[10px] uppercase font-extrabold tracking-wider text-amber-400">Descanso Activo</span>
+                        <span class="rest-label text-[10px] uppercase font-extrabold tracking-wider text-amber-400">Descanso Activo</span>
                         <span id="rest-timer-exercise" class="text-[11px] text-zinc-400 truncate max-w-[140px]">Ejercicio</span>
                     </div>
                     <div id="rest-timer-display" class="text-3xl font-black text-white tabular-nums leading-none mt-0.5">01:30</div>
                 </div>
             </div>
 
-            <div class="flex items-center gap-1.5">
+            <div class="rest-actions flex items-center gap-1.5">
+                <button type="button" id="btn-rest-notif" onclick="app.requestRestNotificationPermission(true)" class="hidden px-3 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold rounded-lg border border-zinc-700 transition" title="Activar el aviso de descanso en el móvil"><i data-lucide="bell" class="w-4 h-4"></i> Aviso en el móvil</button>
                 <button type="button" onclick="app.adjustRestTimer(-15)" class="rest-adjust-btn px-2.5 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold rounded-lg border border-zinc-700 transition">-15s</button>
                 <button type="button" onclick="app.adjustRestTimer(15)" class="rest-adjust-btn px-2.5 py-2 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold rounded-lg border border-zinc-700 transition">+15s</button>
                 <button type="button" id="btn-rest-pause" onclick="app.toggleRestTimer()" class="btn-icono p-2 bg-zinc-800 hover:bg-zinc-700 text-amber-400 rounded-lg border border-zinc-700 transition" title="Pausar/Reanudar" aria-label="Pausar o reanudar descanso">
@@ -288,7 +297,7 @@
             
             <div class="flex items-center gap-3">
                 <button id="btn-install-pwa" onclick="app.installPWA()" class="hidden px-4 py-2 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 text-amber-500 text-xs font-bold transition border border-amber-500/20 flex items-center gap-2">
-                    <i data-lucide="download-cloud" class="w-4 h-4"></i> Instalar App
+                    <i data-lucide="download-cloud" class="w-4 h-4"></i><span class="install-label">Instalar App</span>
                 </button>
                 <div class="flex items-center bg-[#1f1f23] rounded-lg border border-zinc-800 p-1">
                     <div class="flex items-center gap-2 px-3 py-1.5 border-r border-zinc-800 group">
@@ -726,14 +735,17 @@
                         <div class="space-y-4">
                             <div class="flex items-center justify-between border-b border-zinc-800 pb-2">
                                 <label class="text-xs uppercase font-bold text-zinc-400">Ejercicios de la Sesión</label>
-                                <button type="button" onclick="app.agregarEjercicioGym()" class="px-3.5 py-1.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 text-xs font-bold rounded-lg border border-amber-500/30 flex items-center gap-1.5 transition">
-                                    <i data-lucide="plus" class="w-3.5 h-3.5"></i> Añadir Ejercicio
-                                </button>
                                 <button type="button" onclick="app.crearNuevoEjercicio()" class="px-3.5 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-bold rounded-lg border border-zinc-700 flex items-center gap-1.5 transition">
                                     <i data-lucide="plus-circle" class="w-3.5 h-3.5"></i> + Nuevo ejercicio
                                 </button>
                             </div>
                             <div id="gym-ejercicios-container" class="space-y-4"></div>
+                            <!-- RONDA 4.12: añadir ejercicio AL FINAL del entreno,
+                                 sin subir y bajar por toda la sesion. Abre el
+                                 selector a pantalla completa. -->
+                            <button type="button" id="btn-add-exercise-bottom" onclick="app.addExerciseFromPicker()" class="w-full py-4 min-h-[56px] bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 text-sm font-black rounded-2xl border-2 border-dashed border-amber-500/40 flex items-center justify-center gap-2 transition">
+                                <i data-lucide="plus" class="w-5 h-5"></i> Añadir ejercicio
+                            </button>
                         </div>
 
                         <button type="submit" class="w-full bg-emerald-500 hover:bg-emerald-400 text-black font-black py-3.5 rounded-xl text-sm transition shadow-lg shadow-emerald-500/15 flex items-center justify-center gap-2">

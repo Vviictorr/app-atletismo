@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.11 · 11 dic 2026';
+const APP_VERSION = 'v4.12 · 14 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza como mucho cada 5 s (Android
 // limita la frecuencia y el SW no puede contar cada segundo de forma
@@ -2112,7 +2112,31 @@ class AthleticsApp {
         try { perm = await Notification.requestPermission(); } catch (e) { perm = Notification.permission || 'default'; }
         this._restNotifEnabled = perm === 'granted';
         this.updateRestNotifButton();
+        this.updateRestNotifBarButton();
+        // RONDA 4.12: si el permiso llega con un descanso ya en curso
+        // (antes se pedia y la notificacion de arranque ya habia pasado
+        // de largo sin permiso: no salia ninguna), se muestra ahora.
+        if (this._restNotifEnabled && (this.restEndTimestamp || this.restPaused)) {
+            this._restNotifLastBucket = null;
+            this.showRestNotification(
+                computeRestRemaining(this.restEndTimestamp, Date.now(), this.restPaused, this.restPausedRemaining),
+                { force: true, paused: this.restPaused });
+        }
         return this._restNotifEnabled;
+    }
+    // RONDA 4.12: boton «Aviso en el movil» en la propia barra de
+    // descanso mientras el permiso no este concedido. Antes se
+    // preguntaba una sola vez en la vida de la app: si Victor cerraba
+    // el aviso o lo denegaba, no volvia a salir nunca y la
+    // notificacion no aparecia sin que se supiera por que.
+    updateRestNotifBarButton() {
+        const btn = document.getElementById('btn-rest-notif');
+        if (!btn) return;
+        const granted = ('Notification' in window) && Notification.permission === 'granted';
+        btn.classList.toggle('hidden', granted || !('Notification' in window));
+        if (!granted && 'Notification' in window && Notification.permission === 'denied') {
+            btn.innerHTML = 'Avisos bloqueados: actívalos en ajustes';
+        }
     }
     // Pregunta por el permiso solo la primera vez que hay un descanso
     // (sin bloquear el inicio del descanso: se lanza y se sigue).
@@ -2136,10 +2160,23 @@ class AthleticsApp {
         this._restNotifLastBucket = restNotifBucket(rem);
         const title = final ? '¡Descanso terminado!' : (paused ? `Descanso en pausa: ${fmtMMSS(rem)}` : `Descanso: ${fmtMMSS(rem)} restantes`);
         const body = final ? `Siguiente serie de ${this.restExerciseName}` : `${this.restExerciseName} · la cuenta exacta está en la app`;
-        const opts = { tag: REST_NOTIF_TAG, body, silent: !final, requireInteraction: !!final, renotify: false };
+        const opts = {
+            tag: REST_NOTIF_TAG, body, icon: './icon.svg', badge: './icon.svg',
+            silent: !final, requireInteraction: !!final,
+            // RONDA 4.12: el aviso final renotifica y vibra; la cuenta
+            // intermedia sigue silenciosa para no pitar cada 5 s.
+            renotify: !!final, vibrate: final ? [200, 100, 200] : undefined,
+            timestamp: Date.now()
+        };
         try {
             if (navigator.serviceWorker) {
-                const reg = await navigator.serviceWorker.getRegistration();
+                // ready espera a que haya registro activo; con
+                // getRegistration() a secas podia venir vacio en el
+                // primer arranque y la notificacion no salia.
+                const reg = await Promise.race([
+                    navigator.serviceWorker.ready,
+                    new Promise(r => setTimeout(() => r(null), 3000))
+                ]);
                 if (reg) { await reg.showNotification(title, opts); return; }
             }
         } catch (e) {}
@@ -2242,6 +2279,7 @@ class AthleticsApp {
         // el tiempo total si el permiso ya estaba concedido.
         this._restNotifLastBucket = null;
         this.ensureRestNotificationPermission();
+        this.updateRestNotifBarButton();
         this.showRestNotification(sec, { force: true });
     }
 
@@ -2471,7 +2509,7 @@ class AthleticsApp {
         if (header) {
             header.innerHTML = type === 'tiempo'
                 ? `<div class="col-span-1 text-center">Set</div><div class="col-span-3 text-center">Anterior</div><div class="col-span-4 text-center">Tiempo</div><div class="col-span-4 text-right pr-1">Hecho</div>`
-                : `<div class="col-span-1 text-center">Set</div><div class="col-span-3 text-center">Anterior</div><div class="col-span-3 text-center">Kilos (kg)</div><div class="col-span-2 text-center">Reps</div><div class="col-span-3 text-right pr-1">Hecho / Timer</div>`;
+                : `<div class="col-span-1 text-center">Set</div><div class="col-span-3 text-center">Anterior</div><div class="col-span-3 text-center">Kilos</div><div class="col-span-2 text-center">Reps</div><div class="col-span-3 text-right pr-1">Hecho / Timer</div>`;
         }
         card.querySelectorAll('.gym-type-btn').forEach(b => {
             const active = b.dataset.extype === type;
@@ -2593,7 +2631,7 @@ class AthleticsApp {
                 const prevLabel = prev && isTimeSeries(prev) ? fmtMMSS(prev.tiempoSeg) : '--';
                 return this.buildSerieRowHTML(idx + 1, '', '', prevLabel, '', prev && prev.tiempoSeg ? String(prev.tiempoSeg) : '', 'tiempo', sv.tiempoSeg || 0, sv.done === true, sv.type || 'normal');
             }
-            const prevLabel = prev ? `${prev.kg}kg × ${prev.reps}` : '--';
+            const prevLabel = prev ? `${prev.kg} × ${prev.reps}` : '--';
             const prevKg = prev ? prev.kg : '';
             const prevReps = prev ? prev.reps : '';
             return this.buildSerieRowHTML(idx + 1, sv.kg, sv.reps, prevLabel, prevKg, prevReps, 'peso', 0, sv.done === true, sv.type || 'normal');
@@ -2601,16 +2639,16 @@ class AthleticsApp {
 
         const headerHTML = mode === 'tiempo'
             ? `<div class="col-span-1 text-center">Set</div><div class="col-span-3 text-center">Anterior</div><div class="col-span-4 text-center">Tiempo</div><div class="col-span-4 text-right pr-1">Hecho</div>`
-            : `<div class="col-span-1 text-center">Set</div><div class="col-span-3 text-center">Anterior</div><div class="col-span-3 text-center">Kilos (kg)</div><div class="col-span-2 text-center">Reps</div><div class="col-span-3 text-right pr-1">Hecho / Timer</div>`;
+            : `<div class="col-span-1 text-center">Set</div><div class="col-span-3 text-center">Anterior</div><div class="col-span-3 text-center">Kilos</div><div class="col-span-2 text-center">Reps</div><div class="col-span-3 text-right pr-1">Hecho / Timer</div>`;
 
         const div = document.createElement('div');
         div.className = "gym-ex-card space-y-3";
         div.dataset.exType = mode;
 
         div.innerHTML = `
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-zinc-800/80">
+            <div class="gym-ex-head flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-zinc-800/80">
                 <div class="flex flex-wrap items-center gap-2 flex-1">
-                    <div class="flex items-center gap-1.5 flex-1 min-w-[220px]">
+                    <div class="gym-ex-controls flex items-center gap-1.5 flex-1 min-w-[220px]">
                         <input type="search" class="gym-ej-search w-full sm:w-64 px-3 py-2.5 text-sm" placeholder="Buscar ejercicio…" aria-label="Buscar ejercicio" oninput="app.onGymExerciseSearch(this)">
                         <select onchange="app.onGymExerciseChange(this)" class="gym-ej-nombre hidden" aria-hidden="true" tabindex="-1">
                         ${optionsHTML}
@@ -2661,6 +2699,7 @@ class AthleticsApp {
         `;
         container.appendChild(div);
         safeCreateIcons();
+        this.recomputePRBadges(div);
         this.updateCardRank(div);
         this.updateLiveGymStats();
         this.scheduleDraftSave();
@@ -2762,6 +2801,7 @@ class AthleticsApp {
         // RONDA 4.1 (picker): el boton visible muestra el ejercicio elegido.
         const label = card?.querySelector('.gym-ej-picker-label');
         if (label) label.textContent = ejName;
+        this.recomputePRBadges(card);
         this.updateCardRank(card);
 
         const prevSeries = this.getPreviousSetsForExercise(ejName);
@@ -2774,7 +2814,7 @@ class AthleticsApp {
                     prevBtn.textContent = prev && isTimeSeries(prev) ? fmtMMSS(prev.tiempoSeg) : '--';
                     prevBtn.setAttribute('onclick', `app.applyPreviousTime(this, '${prev && prev.tiempoSeg ? prev.tiempoSeg : ''}')`);
                 } else {
-                    prevBtn.textContent = prev ? `${prev.kg}kg × ${prev.reps}` : '--';
+                    prevBtn.textContent = prev ? `${prev.kg} × ${prev.reps}` : '--';
                     prevBtn.setAttribute('onclick', `app.applyPreviousSet(this, '${prev ? prev.kg : ''}', '${prev ? prev.reps : ''}')`);
                 }
             }
@@ -2790,6 +2830,32 @@ class AthleticsApp {
         this.onSerieInputChange(row.querySelector('.serie-kg'));
     }
 
+    // RONDA 4.12: PR de verdad. Antes se comparaba el 1RM estimado
+    // SIN redondear contra el mejor historial REDONDEADO a 1 decimal:
+    // repetir 20x8 daba 25,328 > 25,3 y marcaba PR en cada serie.
+    // Ahora se compara redondeado contra redondeado y contando las
+    // series anteriores de esta misma sesion: repetir peso y reps no
+    // es PR, y la primera vez que se hace un ejercicio marca una
+    // sola vez (la primera serie que pone la marca).
+    recomputePRBadges(card) {
+        if (!card) return;
+        const ejName = card.querySelector('.gym-ej-nombre')?.value;
+        if (!ejName) return;
+        let runningBest = this.getBest1RMForExercise(ejName);
+        card.querySelectorAll('.serie-row').forEach(row => {
+            const badge = row.querySelector('.serie-pr-badge');
+            if (!badge) return;
+            const kg = parseFloat(row.querySelector('.serie-kg')?.value) || 0;
+            const reps = parseInt(row.querySelector('.serie-reps')?.value) || 0;
+            const isWarmup = row.dataset.settype === 'warmup';
+            const est = Math.round(kg * (1 + 0.0333 * reps) * 10) / 10;
+            const isPR = !isWarmup && kg > 0 && reps > 0 && est > runningBest;
+            badge.classList.toggle('hidden', !isPR);
+            if (!isWarmup && kg > 0 && reps > 0 && est > runningBest) runningBest = est;
+        });
+        return runningBest;
+    }
+
     onSerieInputChange(inputEl) {
         if (!inputEl) { this.updateLiveGymStats(); return; }
         const row = inputEl.closest('.serie-row');
@@ -2802,15 +2868,7 @@ class AthleticsApp {
 
         const prevBest = this.getBest1RMForExercise(ejName);
         const est1RM = kg * (1 + 0.0333 * reps);
-        const prBadge = row.querySelector('.serie-pr-badge');
-
-        if (prBadge) {
-            if (!isWarmup && kg > 0 && reps > 0 && prevBest > 0 && est1RM > prevBest) {
-                prBadge.classList.remove('hidden');
-            } else {
-                prBadge.classList.add('hidden');
-            }
-        }
+        this.recomputePRBadges(card);
         // RONDA 2: el rango de la tarjeta se mueve en vivo con el 1RM estimado.
         if (!isWarmup && kg > 0 && reps > 0) this.updateCardRank(card, Math.max(prevBest, est1RM));
         this.updateLiveGymStats();
@@ -2865,6 +2923,7 @@ class AthleticsApp {
     removeSerieRow(btn) {
         const list = btn.closest('.gym-series-list');
         btn.closest('.serie-row').remove();
+        this.recomputePRBadges(list.closest('.gym-ex-card'));
         list.querySelectorAll('.serie-row').forEach((row, i) => {
             row.dataset.setnum = i + 1;
             const numBtn = row.querySelector('.serie-num');
@@ -2900,7 +2959,7 @@ class AthleticsApp {
                 nextNum,
                 lastKg,
                 lastReps,
-                prev ? `${prev.kg}kg × ${prev.reps}` : '--',
+                prev ? `${prev.kg} × ${prev.reps}` : '--',
                 prev ? prev.kg : '',
                 prev ? prev.reps : '',
                 'peso', 0, false, 'normal'
@@ -3733,24 +3792,49 @@ class AthleticsApp {
     // Escribe en el MISMO estado que el <select> (oculto): cambia su valor
     // y llama a onGymExerciseChange(), asi rangos, series previas, PRs y
     // guardado funcionan igual. En test-gym escribe en su <select>.
+    // RONDA 4.12: añadir ejercicio desde el boton del final del entreno:
+    // abre el selector a pantalla completa y al elegir se crea la
+    // tarjeta nueva al final y se baja hasta ella.
+    addExerciseFromPicker() {
+        this.openExercisePicker('add');
+    }
     openExercisePicker(target) {
         let kind = 'card', card = null, selectId = null;
-        if (typeof target === 'string') { kind = 'select'; selectId = target; }
+        if (target === 'add') { kind = 'add'; }
+        else if (typeof target === 'string') { kind = 'select'; selectId = target; }
         else if (target && target.classList && target.classList.contains('gym-ex-card')) { card = target; }
         else if (target && target.closest) { card = target.closest('.gym-ex-card'); }
         if (kind === 'card' && !card) return;
         this._pickerTarget = { kind, card, selectId };
         const sheet = document.getElementById('exercise-picker-sheet');
         if (!sheet) return;
+        const title = document.getElementById('exercise-picker-title');
+        if (title) title.textContent = kind === 'add' ? 'Añadir ejercicio' : 'Elegir ejercicio';
         const search = document.getElementById('exercise-picker-search');
         if (search) search.value = '';
         this.renderExercisePickerList('');
         sheet.classList.remove('hidden');
+        document.body.classList.add('picker-abierto');
+        safeCreateIcons();
+        // Boton atras del movil: cierra el selector, no sale de la app
+        // ni toca el entreno ni el descanso en curso.
+        try { history.pushState({ picker: true }, ''); } catch (e) {}
+        if (!this._pickerPopstate) {
+            this._pickerPopstate = () => {
+                const sh = document.getElementById('exercise-picker-sheet');
+                if (sh && !sh.classList.contains('hidden')) this.closeExercisePicker(true);
+            };
+            window.addEventListener('popstate', this._pickerPopstate);
+        }
         setTimeout(() => search?.focus(), 50);
     }
-    closeExercisePicker() {
-        document.getElementById('exercise-picker-sheet')?.classList.add('hidden');
+    closeExercisePicker(fromPopstate = false) {
+        const sheet = document.getElementById('exercise-picker-sheet');
+        const wasOpen = sheet && !sheet.classList.contains('hidden');
+        sheet?.classList.add('hidden');
+        document.body.classList.remove('picker-abierto');
         this._pickerTarget = null;
+        if (wasOpen && !fromPopstate) { try { history.back(); } catch (e) {} }
     }
     renderExercisePickerList(query = '') {
         const listEl = document.getElementById('exercise-picker-list');
@@ -3786,6 +3870,13 @@ class AthleticsApp {
                 sel.value = name;
                 this.onGymExerciseChange(sel);
             }
+        } else if (target.kind === 'add') {
+            this.closeExercisePicker();
+            this.agregarEjercicioGym(name);
+            const cards = document.querySelectorAll('#gym-ejercicios-container .gym-ex-card');
+            const last = cards[cards.length - 1];
+            if (last) setTimeout(() => last.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+            return;
         } else if (target.kind === 'select' && target.selectId) {
             const sel = document.getElementById(target.selectId);
             if (sel) {
@@ -5412,7 +5503,7 @@ class AthleticsApp {
                     },
                     scales: {
                         x: { grid: { color: chartGrid, drawBorder: false } },
-                        y: { grid: { color: chartGrid, drawBorder: false }, title: { display: true, text: 'Kilos (kg)', color: chartInk } }
+                        y: { grid: { color: chartGrid, drawBorder: false }, title: { display: true, text: 'Kilos', color: chartInk } }
                     }
                 }
             });
