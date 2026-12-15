@@ -24,7 +24,7 @@
     <!-- Google Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
     
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=4.19">
 
 </head>
 <body class="min-h-screen flex flex-col">
@@ -1353,6 +1353,11 @@
 
     <script>
         // MEJORA-V2: service worker de cache solo para archivos locales.
+        // RONDA 4.19: app.js/styles/sw con ?v= de la ronda. Pages sirve
+        // con cache HTTP de 10 min y el movil mezclaba index nuevo con
+        // app.js viejo: el JS viejo no conocia la sub-vista Tests y la
+        // dejaba oculta (Tests en blanco). Con la version en la URL,
+        // cada ronda pide archivos nuevos y nunca se mezclan versiones.
         // RONDA 4.6: al cargar se pide una comprobacion de version nueva
         // (reg.update) y, si ya habia un SW controlando la pagina y llega
         // uno nuevo, la pagina recarga UNA vez al tomar el control el
@@ -1361,7 +1366,7 @@
         // previo, asi que no se recarga.
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js').then((reg) => {
+                navigator.serviceWorker.register('./sw.js?v=4.19').then((reg) => {
                     try { reg.update(); } catch (e) {}
                     if (reg) {
                         reg.addEventListener('updatefound', () => {
@@ -1387,6 +1392,6 @@
             });
         }
     </script>
-    <script type="module" src="app.js"></script>
+    <script type="module" src="app.js?v=4.19"></script>
 </body>
 </html>

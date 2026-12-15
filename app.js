@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.18 · 15 dic 2026';
+const APP_VERSION = 'v4.19 · 15 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
 // y en silencio; Android puede agrupar o retrasar el repintado en
@@ -4132,6 +4132,9 @@ class AthleticsApp {
     // se repintan las graficas: un canvas en una sub-vista oculta no se
     // pinta hasta que se muestra (PLAN-V4 §6.2 riesgo 3).
     switchGymView(view) {
+        // 4.19: vista desconocida (mezcla de versiones por cache) cae a
+        // Entrenar en vez de ocultar todas y dejar Gimnasio en blanco.
+        if (!GYM_VIEWS.includes(view)) view = 'entrenar';
         this._gymView = view;
         // RONDA 4.4: la sub-vista se persiste junto a la pestaña.
         this.persistNavState();
@@ -4145,6 +4148,10 @@ class AthleticsApp {
         });
         if (view === 'entrenar') this.actualizarCalculadoraSlider();
         if (view === 'rangos') this.renderOlympicRanks();
+        // 4.19: al entrar en Tests se repinta su lista y formulario con
+        // los datos actuales, sin depender de que renderAll() corriera
+        // con la sub-vista visible.
+        if (view === 'tests') { this.renderTestsList(); this.setTestType(this.activeTestType || 'lanzamientos'); }
         if (view === 'top') this.renderGymTopGlobal();
         this.renderCharts();
     }
@@ -5567,7 +5574,7 @@ class AthleticsApp {
                     <h4 class="text-sm font-bold text-white mt-1">${item.tipo === 'gimnasio' ? escapeHtml(item.ejercicio) : escapeHtml(item.subtipo)}</h4>
                     <p class="text-sm text-amber-500 font-extrabold mt-0.5">${item.tipo === 'gimnasio'?`${item.resultado} kg`:`${item.resultado} m`}</p>
                     ${item.notas ? `<p class="text-xs text-zinc-400 mt-1">${escapeHtml(item.notas)}</p>` : ''}
-                    ${item.tipo === 'lanzamientos' ? `<p class="text-[10px] text-zinc-500 mt-1.5 leading-tight">Promedio: ${item.promedio}m <br> Intentos: ${item.intentos.join(', ')}</p>` : ''}
+                    ${item.tipo === 'lanzamientos' ? `<p class="text-[10px] text-zinc-500 mt-1.5 leading-tight">Promedio: ${item.promedio}m <br> Intentos: ${(Array.isArray(item.intentos) ? item.intentos : []).join(', ')}</p>` : ''}
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
                     <button onclick="app.editItem('tests', '${item.id}')" class="text-xs text-amber-500 hover:text-amber-400 p-2" title="Editar test" aria-label="Editar test"><i data-lucide="edit-3" class="w-4 h-4"></i></button>
