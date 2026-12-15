@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.19 · 15 dic 2026';
+const APP_VERSION = 'v4.21 · 15 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
 // y en silencio; Android puede agrupar o retrasar el repintado en
@@ -829,47 +829,87 @@ function loadTechniqueAsset(pat) {
 }
 
 // ==========================================
-// RONDA 4.17: muñeco anatómico de rangos por zona (subpestaña Rangos).
-// La misma figura oscura estilo Symmetry de las animaciones de
-// técnica, estática de frente y de espaldas, con cada parte del
-// cuerpo teñida del color del rango medio de esa zona (media de los
-// índices de rango de los ejercicios del grupo, igual que las
-// tarjetas de grupo; zona sin ejercicios con rango = gris neutro).
+// RONDA 4.21: muñeco de rangos por zona (subpestaña Rangos).
+// Víctor rechazó el SVG a mano de la 4.20 («4 palos mal puestos»):
+// ahora la figura es una imagen plana generada estilo Symmetry
+// (esbelta, contorno blanco, músculos sólidos), segmentada por el
+// color semilla de cada zona y recoloreada por canvas con el color
+// del rango medio; sin datos = gris oscuro.
 // Solo lectura de los datos ya guardados: no toca Firebase.
-// Las imágenes van en rank-body.js (texto, data URI con alfa) y se
-// cargan solo al pintar Rangos, como los assets de técnica.
-// Las regiones son polígonos en % sobre la figura recortada; el
-// tinte se recorta con la silueta (mask) para no salirse del cuerpo.
 // ==========================================
 const RANK_BODY_ZONES = ['Pecho', 'Espalda', 'Hombros', 'Brazos', 'Piernas', 'Core'];
-const RANK_BODY_REGIONS = {
-    frente: {
-        Pecho: ['29,17.5 71,17.5 73,24 62,27 38,27 27,24'],
-        Hombros: ['14,18 24,15 31,17 29,24 19,25 13,22', '86,18 76,15 69,17 71,24 81,25 87,22'],
-        Brazos: ['18,24 24,25 22,38 18,47 11,47 10,35', '82,24 76,25 78,38 82,47 89,47 90,35'],
-        Core: ['35,26 65,26 64,41 36,41'],
-        Piernas: ['26,56.8 48,56.8 47,72 43,93 33,93 28,72', '74,56.8 52,56.8 53,72 57,93 67,93 72,72']
-    },
-    espalda: {
-        Espalda: ['30,13 70,13 74,24 66,41 34,41 26,24'],
-        Hombros: ['14,18 24,15 31,17 29,24 19,25 13,22', '86,18 76,15 69,17 71,24 81,25 87,22'],
-        Brazos: ['18,24 24,25 22,38 18,47 11,47 10,35', '82,24 76,25 78,38 82,47 89,47 90,35'],
-        Piernas: ['26,56.8 48,56.8 47,72 43,93 33,93 28,72', '74,56.8 52,56.8 53,72 57,93 67,93 72,72']
-    }
-};
-let _rankBodyPromise = null;
+// Color semilla de cada zona en la imagen generada (frente: magenta=
+// pecho, rojo=hombros, amarillo=brazos, naranja=core, azul=piernas;
+// espalda: magenta=espalda y el resto igual). Se clasifica por tono.
+function rankBodyZoneForHue(h, view) {
+    if (h >= 180 && h < 250) return 'Piernas';
+    if (h >= 315 && h < 347) return view === 'espalda' ? 'Espalda' : 'Pecho';
+    if (h >= 347 || h < 15) return 'Hombros';
+    if (h >= 15 && h < 40) return 'Core';
+    if (h >= 40 && h < 75) return 'Brazos';
+    return null;
+}
+function hexToRgb(hex) {
+    const n = parseInt(hex.replace('#', ''), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+let _rankBodyAssetPromise = null;
 function loadRankBodyAsset() {
-    if (window.RANK_BODY_FRONT && window.RANK_BODY_BACK) return Promise.resolve();
-    if (!_rankBodyPromise) {
-        _rankBodyPromise = new Promise((resolve, reject) => {
+    if (window.RANK_BODY_IMAGES) return Promise.resolve();
+    if (!_rankBodyAssetPromise) {
+        _rankBodyAssetPromise = new Promise((resolve, reject) => {
             const sc = document.createElement('script');
             sc.src = './rank-body.js';
             sc.onload = () => resolve();
-            sc.onerror = () => { _rankBodyPromise = null; reject(new Error('rank body asset')); };
+            sc.onerror = () => { _rankBodyAssetPromise = null; reject(new Error('rank body asset')); };
             document.head.appendChild(sc);
         });
     }
-    return _rankBodyPromise;
+    return _rankBodyAssetPromise;
+}
+// Pinta la figura de una vista recoloreando cada zona con el color
+// de su rango (fill(zona) -> hex; sin datos = gris oscuro). Los
+// pixeles blanco/negro (contorno, cabeza, manos) quedan intactos y
+// los bordes suavizados se mezclan con blanco o negro segun el caso.
+function paintRankBodyFigure(canvas, view, fill) {
+    return loadRankBodyAsset().then(() => new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+            canvas.width = img.naturalWidth;
+            canvas.height = img.naturalHeight;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(img, 0, 0);
+            const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const px = data.data;
+            const zoneRgb = {};
+            RANK_BODY_ZONES.forEach(z => { zoneRgb[z] = hexToRgb(fill(z)); });
+            for (let i = 0; i < px.length; i += 4) {
+                const r = px[i], g = px[i + 1], b = px[i + 2];
+                const max = Math.max(r, g, b), min = Math.min(r, g, b);
+                const d = max - min;
+                if (max < 30 || d < 28) continue; // negro/blanco/gris: intacto
+                let h;
+                if (max === r) h = ((g - b) / d) % 6;
+                else if (max === g) h = (b - r) / d + 2;
+                else h = (r - g) / d + 4;
+                h = (h * 60 + 360) % 360;
+                const zone = rankBodyZoneForHue(h, view);
+                if (!zone) continue;
+                const s = d / max; // saturacion: 1 en el interior plano
+                const a = Math.min(1, s * 1.7);
+                const base = max > 215 ? 255 : 0; // borde contra blanco o negro
+                const [tr, tg, tb] = zoneRgb[zone];
+                px[i] = Math.round(base + (tr - base) * a);
+                px[i + 1] = Math.round(base + (tg - base) * a);
+                px[i + 2] = Math.round(base + (tb - base) * a);
+            }
+            ctx.putImageData(data, 0, 0);
+            canvas.dataset.painted = '1';
+            resolve();
+        };
+        img.onerror = () => resolve();
+        img.src = window.RANK_BODY_IMAGES[view];
+    })).catch(() => {});
 }
 
 // ==========================================
@@ -2350,6 +2390,7 @@ class AthleticsApp {
         this.renderRankBody(zoneIndices);
 
         const globalBadge = document.getElementById('gym-global-rank-badge');
+        const globalCard = document.getElementById('gym-global-card');
         const globalTitle = document.getElementById('gym-global-rank-title');
         const globalSub = document.getElementById('gym-global-rank-sub');
         if (!globalBadge || !globalTitle || !globalSub) return;
@@ -2363,6 +2404,7 @@ class AthleticsApp {
             globalBadge.className = 'w-16 h-16 rounded-2xl border-2 flex flex-col items-center justify-center shadow-lg';
             globalBadge.innerHTML = `<i data-lucide="shield" class="w-7 h-7 text-zinc-400"></i>`;
             globalSub.textContent = 'Completa tu primer entrenamiento para desbloquear tu rango global';
+            if (globalCard) { globalCard.style.borderColor = '#3f3f46'; globalCard.style.background = 'rgba(39,39,42,0.35)'; }
         } else {
             const sorted = [...rankedIndices].sort((a, b) => b - a);
             const topSlice = sorted.slice(0, Math.min(5, sorted.length));
@@ -2383,14 +2425,16 @@ class AthleticsApp {
                 globalBadge.className = 'w-16 h-16 rounded-2xl border-2 flex flex-col items-center justify-center shadow-lg';
                 globalBadge.innerHTML = `<i data-lucide="trophy" class="w-8 h-8" style="color: ${gTier.color}"></i>`;
             }
+            if (globalCard) { const gc = gTier.isOlympic ? '#d9a521' : gTier.color; globalCard.style.borderColor = gc; globalCard.style.background = `linear-gradient(135deg, ${gTier.bg}, rgba(0,0,0,0.25))`; }
             globalSub.textContent = `Promedio de tus ${topSlice.length} mejores ejercicios · Peso corporal: ${bw} kg`;
         }
+        safeCreateIcons();
     }
 
-    // RONDA 4.17: figura anatómica estática (frente y espalda) con
-    // cada zona teñida del color de su rango medio. zoneIndices:
+    // RONDA 4.20: figura plana frente/espalda con botón de girar,
+    // cada zona en color sólido de su rango medio. zoneIndices:
     // {zona: [índices de rango de sus ejercicios]}. Sin datos: gris.
-    async renderRankBody(zoneIndices) {
+    renderRankBody(zoneIndices) {
         const panel = document.getElementById('gym-rank-body');
         if (!panel) return;
         const zoneTier = {};
@@ -2400,46 +2444,48 @@ class AthleticsApp {
                 ? RANK_TIERS[Math.round(idx.reduce((a, b) => a + b, 0) / idx.length)]
                 : null;
         });
-        const tint = (tier) => !tier ? '#8a8f98' : (tier.isOlympic ? '#d9a521' : tier.color);
-        const figureHTML = (view, img, label) => {
-            const polys = Object.entries(RANK_BODY_REGIONS[view]).map(([zone, shapes]) =>
-                shapes.map(points =>
-                    `<polygon points="${points}" fill="${tint(zoneTier[zone])}" class="rank-body-zone${zoneTier[zone] ? '' : ' rank-body-zone-empty'}"><title>${zone}: ${zoneTier[zone] ? zoneTier[zone].name : 'Sin datos'}</title></polygon>`
-                ).join('')
-            ).join('');
-            return `
-            <figure class="rank-body-fig">
-                <div class="rank-body-stage" style="--rank-body-mask:url(${img})">
-                    <img src="${img}" alt="Figura anatómica de ${label} con las zonas coloreadas según tu rango" draggable="false">
-                    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${polys}</svg>
-                </div>
-                <figcaption>${label}</figcaption>
-            </figure>`;
-        };
-        try {
-            await loadRankBodyAsset();
-        } catch (e) {
-            panel.innerHTML = '<span class="text-xs text-zinc-500">No se pudo cargar la figura.</span>';
-            return;
-        }
+        const solid = (tier) => !tier ? '#26262b' : (tier.isOlympic ? '#d9a521' : tier.color);
+        const fill = (zone) => solid(zoneTier[zone]);
         const chips = RANK_BODY_ZONES.map(z => {
             const tier = zoneTier[z];
             return `<span class="rank-body-chip" style="border-color:${tier ? tier.border : '#3f3f46'}">
-                <span class="rank-body-dot" style="background:${tint(tier)}"></span>
-                ${z} · <strong style="color:${tier ? tint(tier) : '#a1a1aa'}">${tier ? tier.name : 'Sin datos'}</strong>
+                <span class="rank-body-dot" style="background:${solid(tier)}"></span>
+                ${z} · <strong style="color:${tier ? solid(tier) : '#a1a1aa'}">${tier ? tier.name : 'Sin datos'}</strong>
             </span>`;
         }).join('');
         const scaleTiers = [...new Map(RANK_TIERS.map(t => [t.tier, t])).values()];
         const scale = scaleTiers.map(t =>
-            `<span class="rank-body-scale-item"><span class="rank-body-dot" style="background:${tint(t)}"></span>${t.tier}</span>`
+            `<span class="rank-body-scale-item"><span class="rank-body-dot" style="background:${solid(t)}"></span>${t.tier}</span>`
         ).join('');
         panel.innerHTML = `
-            <div class="rank-body-figs">
-                ${figureHTML('frente', window.RANK_BODY_FRONT, 'Frente')}
-                ${figureHTML('espalda', window.RANK_BODY_BACK, 'Espalda')}
-            </div>
+            <button type="button" class="rank-body-flip" onclick="app.flipRankBody()" aria-label="Girar la figura para ver la espalda" title="Girar">
+                <i data-lucide="rotate-3d" class="w-6 h-6"></i>
+            </button>
+            <div class="rank-body-fig" data-view="frente"><canvas class="rank-body-canvas" data-view="frente" role="img" aria-label="Figura de frente con cada zona en el color de su rango"></canvas></div>
+            <div class="rank-body-fig hidden" data-view="espalda"><canvas class="rank-body-canvas" data-view="espalda" role="img" aria-label="Figura de espaldas con cada zona en el color de su rango"></canvas></div>
+            <div class="rank-body-caption" id="rank-body-caption">Frente</div>
             <div class="rank-body-chips">${chips}</div>
             <div class="rank-body-scale">${scale}</div>`;
+        panel.querySelectorAll('.rank-body-canvas').forEach(c => paintRankBodyFigure(c, c.dataset.view, fill));
+        safeCreateIcons();
+    }
+
+    // RONDA 4.20: gira el muñeco de rangos frente <-> espalda.
+    flipRankBody() {
+        const panel = document.getElementById('gym-rank-body');
+        if (!panel) return;
+        const figs = panel.querySelectorAll('.rank-body-fig');
+        let shown = 'frente';
+        figs.forEach(f => {
+            f.classList.toggle('hidden');
+            if (!f.classList.contains('hidden')) shown = f.dataset.view;
+        });
+        const cap = document.getElementById('rank-body-caption');
+        if (cap) cap.textContent = shown === 'frente' ? 'Frente' : 'Espalda';
+        const btn = panel.querySelector('.rank-body-flip');
+        if (btn) btn.setAttribute('aria-label', shown === 'frente'
+            ? 'Girar la figura para ver la espalda'
+            : 'Girar la figura para ver el frente');
     }
 
     // ==========================================
