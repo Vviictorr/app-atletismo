@@ -327,9 +327,6 @@
             <button onclick="app.switchTab('gimnasio')" class="tab-btn px-5 py-2.5 rounded-lg text-sm transition whitespace-nowrap flex items-center gap-2" data-target="gimnasio">
                 <i data-lucide="dumbbell" class="w-4 h-4"></i> Gimnasio
             </button>
-            <button onclick="app.switchTab('tests')" class="tab-btn px-5 py-2.5 rounded-lg text-sm transition whitespace-nowrap flex items-center gap-2" data-target="tests">
-                <i data-lucide="target" class="w-4 h-4"></i> Test Mensual
-            </button>
             <button onclick="app.switchTab('competiciones')" class="tab-btn px-5 py-2.5 rounded-lg text-sm transition whitespace-nowrap flex items-center gap-2" data-target="competiciones">
                 <i data-lucide="award" class="w-4 h-4"></i> Competiciones
             </button>
@@ -367,7 +364,7 @@
                 <span class="quick-access-title">Gimnasio</span>
                 <span class="quick-access-sub">Entrenar y rangos</span>
             </button>
-            <button type="button" onclick="app.switchTab('tests')" class="quick-access">
+            <button type="button" onclick="app.openTests()" class="quick-access">
                 <i data-lucide="target" class="w-5 h-5"></i>
                 <span class="quick-access-title">Tests</span>
                 <span class="quick-access-sub">Test mensual</span>
@@ -608,7 +605,7 @@
             </div>
         </section>
 
-        <!-- TAB 3: GIMNASIO (RONDA 4: 4 sub-vistas) -->
+        <!-- TAB 3: GIMNASIO (RONDA 4: sub-vistas; 4.18: Tests dentro, entre Rangos e Historial) -->
         <section id="tab-gimnasio" class="space-y-6 tab-content hidden">
 
             <!-- RONDA 4: aviso de borrador POR ENCIMA de las sub-pestanas (siempre visible en Gimnasio) -->
@@ -623,6 +620,7 @@
             <div class="gym-subtabs" role="tablist" aria-label="Secciones de gimnasio">
                 <button type="button" class="gym-subtab active" data-gym-view="entrenar" onclick="app.switchGymView('entrenar')" role="tab" aria-selected="true">Entrenar</button>
                 <button type="button" class="gym-subtab" data-gym-view="rangos" onclick="app.switchGymView('rangos')" role="tab" aria-selected="false">Rangos</button>
+                <button type="button" class="gym-subtab" data-gym-view="tests" onclick="app.switchGymView('tests')" role="tab" aria-selected="false">Tests</button>
                 <button type="button" class="gym-subtab" data-gym-view="historial" onclick="app.switchGymView('historial')" role="tab" aria-selected="false">Historial</button>
                 <button type="button" class="gym-subtab" data-gym-view="top" onclick="app.switchGymView('top')" role="tab" aria-selected="false">Top</button>
             </div>
@@ -891,71 +889,8 @@
 
             </div>
 
-            <!-- Sub-vista: HISTORIAL (grafica de progresion + historial) -->
-            <div id="gym-view-historial" class="space-y-6 gym-view hidden">
-                <div class="solid-card p-6">
-                    <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-4">
-                        <div>
-                            <h3 class="font-bold text-base text-emerald-400 flex items-center gap-2">
-                                <i data-lucide="trending-up" class="w-5 h-5"></i> Progresión y Series por Ejercicio
-                            </h3>
-                            <p class="text-xs text-zinc-400 mt-1">Pasa el cursor o toca los puntos para ver el desglose exacto de series y reps.</p>
-                        </div>
-                        <select id="gym-chart-filter" onchange="app.renderCharts()" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#1f1f23] text-emerald-400 border border-zinc-700"></select>
-                    </div>
-                    <div class="h-72 w-full"><canvas id="gymProgressionChart"></canvas></div>
-                </div>
-            <!-- 6. HISTORIAL DE GIMNASIO -->
-            <div class="solid-card p-6">
-                <h3 class="font-bold text-base mb-4 text-white flex items-center gap-2"><i data-lucide="book-open" class="w-5 h-5 text-zinc-400"></i> Historial de Gimnasio</h3>
-                <input type="search" id="filter-gym" oninput="app.setFilter('gym', this.value)" placeholder="Buscar por nombre, ejercicio o fecha…" aria-label="Buscar en historial de gimnasio" class="w-full px-4 py-2 mb-4 text-sm">
-                <div id="lista-gym" class="space-y-3"></div>
-            </div>
-            </div>
-
-            <!-- Sub-vista: TOP GLOBAL DE GIMNASIO -->
-            <div id="gym-view-top" class="space-y-6 gym-view hidden">
-            <!-- 3. TOP GLOBAL DE GIMNASIO -->
-            <div class="solid-card p-6">
-                <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 mb-5">
-                    <div>
-                        <h3 class="text-lg font-black text-amber-500 flex items-center gap-2">
-                            <i data-lucide="trophy" class="w-5 h-5 text-amber-400"></i> Top Global de Gimnasio 🌍
-                        </h3>
-                        <p class="text-xs text-zinc-400 mt-1">Clasificación mundial por ejercicio calculada según peso levantado, repeticiones y rango.</p>
-                    </div>
-
-                    <div class="flex flex-col sm:flex-row items-center gap-2.5 w-full md:w-auto">
-                        <select id="gym-top-exercise-select" onchange="app.renderGymTopGlobal()" class="px-3 py-2 text-xs font-bold rounded-lg bg-[#0b0b0c] text-amber-400 border border-zinc-700 w-full sm:w-auto"></select>
-                        <select id="gym-top-sort-select" onchange="app.renderGymTopGlobal()" class="px-3 py-2 text-xs font-bold rounded-lg bg-[#18181f] text-white border border-zinc-700 w-full sm:w-auto">
-                            <option value="1rm">Ordenar: Fuerza Total (Peso + Reps)</option>
-                            <option value="maxkg">Ordenar: Peso Máximo (kg)</option>
-                            <option value="relative">Ordenar: Fuerza Relativa (× Peso Corp.)</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="overflow-x-auto">
-                    <table class="w-full text-left text-sm text-zinc-300">
-                        <thead class="bg-[#121215] text-[11px] font-bold text-zinc-400 uppercase border-b border-zinc-800">
-                            <tr>
-                                <th class="py-3 px-4">Puesto</th>
-                                <th class="py-3 px-4">Atleta</th>
-                                <th class="py-3 px-4">Rango</th>
-                                <th class="py-3 px-4 text-right">Mejor Serie (Peso × Reps)</th>
-                                <th class="py-3 px-4 text-right">1RM Est. / Ratio</th>
-                            </tr>
-                        </thead>
-                        <tbody id="gym-top-table-body" class="divide-y divide-zinc-800/60 font-medium"></tbody>
-                    </table>
-                </div>
-            </div>
-
-            </div>
-        </section>
-
-        <!-- TAB 4: TESTS MENSUALES -->
-        <section id="tab-tests" class="space-y-6 tab-content hidden">
+            <!-- Sub-vista: TESTS (test mensual + verificar 1RM real; antes pestana principal, 4.18) -->
+            <div id="gym-view-tests" class="space-y-6 gym-view hidden">
             <div class="solid-card p-6">
                 <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-4">
                     <div>
@@ -1040,9 +975,73 @@
                 <input type="search" id="filter-tests" oninput="app.setFilter('tests', this.value)" placeholder="Buscar por ejercicio, disciplina o fecha…" aria-label="Buscar en historial de tests" class="w-full px-4 py-2 mb-4 text-sm">
                 <div id="lista-tests" class="space-y-3"></div>
             </div>
+            </div>
+
+
+            <!-- Sub-vista: HISTORIAL (grafica de progresion + historial) -->
+            <div id="gym-view-historial" class="space-y-6 gym-view hidden">
+                <div class="solid-card p-6">
+                    <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-4">
+                        <div>
+                            <h3 class="font-bold text-base text-emerald-400 flex items-center gap-2">
+                                <i data-lucide="trending-up" class="w-5 h-5"></i> Progresión y Series por Ejercicio
+                            </h3>
+                            <p class="text-xs text-zinc-400 mt-1">Pasa el cursor o toca los puntos para ver el desglose exacto de series y reps.</p>
+                        </div>
+                        <select id="gym-chart-filter" onchange="app.renderCharts()" class="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#1f1f23] text-emerald-400 border border-zinc-700"></select>
+                    </div>
+                    <div class="h-72 w-full"><canvas id="gymProgressionChart"></canvas></div>
+                </div>
+            <!-- 6. HISTORIAL DE GIMNASIO -->
+            <div class="solid-card p-6">
+                <h3 class="font-bold text-base mb-4 text-white flex items-center gap-2"><i data-lucide="book-open" class="w-5 h-5 text-zinc-400"></i> Historial de Gimnasio</h3>
+                <input type="search" id="filter-gym" oninput="app.setFilter('gym', this.value)" placeholder="Buscar por nombre, ejercicio o fecha…" aria-label="Buscar en historial de gimnasio" class="w-full px-4 py-2 mb-4 text-sm">
+                <div id="lista-gym" class="space-y-3"></div>
+            </div>
+            </div>
+
+            <!-- Sub-vista: TOP GLOBAL DE GIMNASIO -->
+            <div id="gym-view-top" class="space-y-6 gym-view hidden">
+            <!-- 3. TOP GLOBAL DE GIMNASIO -->
+            <div class="solid-card p-6">
+                <div class="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 mb-5">
+                    <div>
+                        <h3 class="text-lg font-black text-amber-500 flex items-center gap-2">
+                            <i data-lucide="trophy" class="w-5 h-5 text-amber-400"></i> Top Global de Gimnasio 🌍
+                        </h3>
+                        <p class="text-xs text-zinc-400 mt-1">Clasificación mundial por ejercicio calculada según peso levantado, repeticiones y rango.</p>
+                    </div>
+
+                    <div class="flex flex-col sm:flex-row items-center gap-2.5 w-full md:w-auto">
+                        <select id="gym-top-exercise-select" onchange="app.renderGymTopGlobal()" class="px-3 py-2 text-xs font-bold rounded-lg bg-[#0b0b0c] text-amber-400 border border-zinc-700 w-full sm:w-auto"></select>
+                        <select id="gym-top-sort-select" onchange="app.renderGymTopGlobal()" class="px-3 py-2 text-xs font-bold rounded-lg bg-[#18181f] text-white border border-zinc-700 w-full sm:w-auto">
+                            <option value="1rm">Ordenar: Fuerza Total (Peso + Reps)</option>
+                            <option value="maxkg">Ordenar: Peso Máximo (kg)</option>
+                            <option value="relative">Ordenar: Fuerza Relativa (× Peso Corp.)</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="overflow-x-auto">
+                    <table class="w-full text-left text-sm text-zinc-300">
+                        <thead class="bg-[#121215] text-[11px] font-bold text-zinc-400 uppercase border-b border-zinc-800">
+                            <tr>
+                                <th class="py-3 px-4">Puesto</th>
+                                <th class="py-3 px-4">Atleta</th>
+                                <th class="py-3 px-4">Rango</th>
+                                <th class="py-3 px-4 text-right">Mejor Serie (Peso × Reps)</th>
+                                <th class="py-3 px-4 text-right">1RM Est. / Ratio</th>
+                            </tr>
+                        </thead>
+                        <tbody id="gym-top-table-body" class="divide-y divide-zinc-800/60 font-medium"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            </div>
         </section>
 
-        <!-- TAB 5: COMPETICIONES -->
+        <!-- TAB 4: COMPETICIONES -->
         <section id="tab-competiciones" class="space-y-6 tab-content hidden">
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div class="solid-card p-6 flex flex-col justify-between">
@@ -1333,12 +1332,12 @@
             <button type="button" onclick="app.switchTab('dashboard')" class="bottom-nav-btn active flex flex-col items-center gap-0.5 py-2 font-bold" data-target="dashboard" aria-label="Inicio"><i data-lucide="layout-dashboard" class="w-5 h-5"></i>Inicio</button>
             <button type="button" onclick="app.switchTab('especifico')" class="bottom-nav-btn flex flex-col items-center gap-0.5 py-2 font-bold" data-target="especifico" aria-label="Trabajo específico"><i data-lucide="timer" class="w-5 h-5"></i>Específico</button>
             <button type="button" onclick="app.switchTab('gimnasio')" class="bottom-nav-btn flex flex-col items-center gap-0.5 py-2 font-bold" data-target="gimnasio" aria-label="Gimnasio"><i data-lucide="dumbbell" class="w-5 h-5"></i>Gimnasio</button>
-            <button type="button" onclick="app.switchTab('tests')" class="bottom-nav-btn flex flex-col items-center gap-0.5 py-2 font-bold" data-target="tests" aria-label="Tests"><i data-lucide="target" class="w-5 h-5"></i>Tests</button>
+            <button type="button" onclick="app.switchTab('competiciones')" class="bottom-nav-btn flex flex-col items-center gap-0.5 py-2 font-bold" data-target="competiciones" aria-label="Competiciones"><i data-lucide="award" class="w-5 h-5"></i>Competic.</button>
             <button type="button" onclick="app.openMoreSheet()" class="bottom-nav-btn flex flex-col items-center gap-0.5 py-2 font-bold" aria-label="Más secciones" aria-haspopup="dialog"><i data-lucide="menu" class="w-5 h-5"></i>Más</button>
         </div>
     </nav>
 
-    <!-- Hoja "Mas": Arcade, Ranking y Copia de seguridad -->
+    <!-- Hoja "Mas": Arcade, Ranking y Copia de seguridad (Competiciones subio a la barra en 4.18) -->
     <div id="more-sheet" class="hidden fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Más secciones">
         <div class="absolute inset-0 bg-black/60" onclick="app.closeMoreSheet()"></div>
         <div class="picker-sheet absolute bottom-0 left-0 right-0 sm:relative p-4 space-y-2">
@@ -1346,7 +1345,6 @@
                 <h3 class="font-black text-base">Más secciones</h3>
                 <button type="button" onclick="app.closeMoreSheet()" class="btn-icono px-3 text-xl font-black" aria-label="Cerrar">✕</button>
             </div>
-            <button type="button" onclick="app.closeMoreSheet(); app.switchTab('competiciones')" class="more-nav-btn w-full px-4 bg-[var(--surface-2)] border border-[var(--line)] font-bold text-left flex items-center gap-3" data-target="competiciones"><i data-lucide="award" class="w-5 h-5"></i>Competiciones</button>
             <button type="button" onclick="app.closeMoreSheet(); app.switchTab('arcade')" class="more-nav-btn w-full px-4 bg-[var(--surface-2)] border border-[var(--line)] font-bold text-left flex items-center gap-3" data-target="arcade"><i data-lucide="gamepad-2" class="w-5 h-5"></i>Arcade Athletics</button>
             <button type="button" onclick="app.closeMoreSheet(); app.switchTab('ranking')" class="more-nav-btn w-full px-4 bg-[var(--surface-2)] border border-[var(--line)] font-bold text-left flex items-center gap-3" data-target="ranking"><i data-lucide="globe" class="w-5 h-5"></i>Ranking Global</button>
             <button type="button" onclick="app.closeMoreSheet(); app.switchTab('copia')" class="more-nav-btn w-full px-4 bg-[var(--surface-2)] border border-[var(--line)] font-bold text-left flex items-center gap-3" data-target="copia"><i data-lucide="shield-check" class="w-5 h-5"></i>Copia de seguridad</button>

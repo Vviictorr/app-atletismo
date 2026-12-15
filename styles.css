@@ -180,6 +180,12 @@ form button[type="submit"] { min-height: 48px; }
     transition: all 0.2s ease;
 }
 .gym-subtab:hover { color: var(--ink); }
+/* RONDA 4.18: con Tests son 5 sub-pestanas; en movil se reparten el
+   ancho sin desbordar ni hacer scroll horizontal. */
+@media (max-width: 640px) {
+    .gym-subtabs { gap: 6px; overflow-x: visible; }
+    .gym-subtab { flex: 1 1 0; min-width: 0; padding: 10px 2px; font-size: .82rem; }
+}
 .gym-subtab.active { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 
 /* RONDA 4: accesos rapidos de Inicio (modelo vista previa §2.3) */

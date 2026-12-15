@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.17 · 15 dic 2026';
+const APP_VERSION = 'v4.18 · 15 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
 // y en silencio; Android puede agrupar o retrasar el repintado en
@@ -1077,10 +1077,18 @@ const NAV_STATE_KEY = 'athleticsPro_navState_v1';
 // recargar se caia a Inicio aunque hubiera pestaña guardada. La lista
 // usa ahora los ids reales y 'inicio' se normaliza a 'dashboard' por
 // compatibilidad con estados guardados viejos.
-const APP_TABS = ['dashboard', 'especifico', 'gimnasio', 'tests', 'competiciones', 'arcade', 'ranking', 'copia'];
-const GYM_VIEWS = ['entrenar', 'rangos', 'historial', 'top'];
+// RONDA 4.18: Tests deja de ser pestaña principal y pasa a sub-vista
+// de Gimnasio (Entrenar / Rangos / Tests / Historial / Top). Un estado
+// guardado viejo con tab='tests' se migra a Gimnasio > Tests al leerlo.
+const APP_TABS = ['dashboard', 'especifico', 'gimnasio', 'competiciones', 'arcade', 'ranking', 'copia'];
+const GYM_VIEWS = ['entrenar', 'rangos', 'tests', 'historial', 'top'];
 function navStateKeyFor(uid) { return NAV_STATE_KEY + ':' + (uid || 'anon'); }
-function normalizeNavTab(tab) { return tab === 'inicio' ? 'dashboard' : tab; }
+function normalizeNavTab(tab) { return tab === 'inicio' ? 'dashboard' : (tab === 'tests' ? 'gimnasio' : tab); }
+function normalizeNavState(s) {
+    if (!s || typeof s !== 'object') return s;
+    if (s.tab === 'tests') return { ...s, tab: 'gimnasio', gymView: 'tests' };
+    return { ...s, tab: normalizeNavTab(s.tab) };
+}
 function isValidNavState(s) {
     return !!s && typeof s === 'object' && APP_TABS.includes(normalizeNavTab(s.tab)) && (!s.gymView || GYM_VIEWS.includes(s.gymView));
 }
@@ -1089,7 +1097,7 @@ function isValidNavState(s) {
 // guardada; sin nada guardado, Inicio.
 function resolveStartupNav(savedNav, hasDraft) {
     if (hasDraft) return { tab: 'gimnasio', gymView: 'entrenar' };
-    if (isValidNavState(savedNav)) return { tab: normalizeNavTab(savedNav.tab), gymView: savedNav.gymView || 'entrenar' };
+    if (isValidNavState(savedNav)) { const n = normalizeNavState(savedNav); return { tab: n.tab, gymView: n.gymView || 'entrenar' }; }
     return { tab: 'dashboard', gymView: 'entrenar' };
 }
 // ¿Se guarda el borrador? Ronda 4.4: basta con estar en pleno entreno y
@@ -1148,7 +1156,7 @@ function selectNavStateCandidate(candidates) {
         let s = null;
         try { s = JSON.parse(c.raw || 'null'); } catch (e) { s = null; }
         if (!isValidNavState(s)) continue;
-        return { nav: s, key: c.key };
+        return { nav: normalizeNavState(s), key: c.key };
     }
     return null;
 }
@@ -1290,7 +1298,7 @@ class AthleticsApp {
         this._editingGymDuration = null;
         this._pickerTarget = null;
         this._pickerNames = [];
-        // RONDA 4: sub-vista activa de Gimnasio (entrenar | rangos | historial | top).
+        // RONDA 4: sub-vista activa de Gimnasio (entrenar | rangos | tests | historial | top).
         this._gymView = 'entrenar';
         // RONDA 4.4: pestaña actual y borrador pendiente de restaurar
         // (persistidos en localStorage; ver persistNavState/checkGymDraft).
@@ -1613,8 +1621,9 @@ class AthleticsApp {
     // tras iniciar sesion. No persiste: no debe pisar la clave del
     // usuario con :anon antes de saber quien es.
     applyNavStateLight(tab, gymView) {
-        const t = normalizeNavTab(tab) || 'dashboard';
-        const gv = GYM_VIEWS.includes(gymView) ? gymView : 'entrenar';
+        const n = normalizeNavState({ tab, gymView });
+        const t = n.tab || 'dashboard';
+        const gv = GYM_VIEWS.includes(n.gymView) ? n.gymView : 'entrenar';
         this._currentTab = t;
         this._gymView = gv;
         document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
@@ -1630,7 +1639,7 @@ class AthleticsApp {
             btn.classList.toggle('active', active);
             btn.setAttribute('aria-selected', active ? 'true' : 'false');
         });
-        ['entrenar', 'rangos', 'historial', 'top'].forEach(v => {
+        GYM_VIEWS.forEach(v => {
             document.getElementById(`gym-view-${v}`)?.classList.toggle('hidden', v !== gv);
         });
     }
@@ -4066,7 +4075,17 @@ class AthleticsApp {
         signOut(auth);
     }
 
+    // RONDA 4.18: entrada directa a Tests (acceso rápido de Inicio).
+    openTests() {
+        this._gymView = 'tests';
+        this.switchTab('gimnasio');
+    }
+
     switchTab(tabId) {
+        // RONDA 4.18: 'tests' ya no es pestaña principal; cualquier
+        // llamada antigua (editar un test, verificar 1RM) aterriza en
+        // Gimnasio > Tests fijando la sub-vista antes de persistir.
+        if (tabId === 'tests') { this.openTests(); return; }
         // RONDA 4.4: la pestaña se persiste para volver a ella al recargar.
         this._currentTab = tabId;
         this.persistNavState();
@@ -4107,7 +4126,7 @@ class AthleticsApp {
         document.getElementById('more-sheet')?.classList.add('hidden');
     }
 
-    // RONDA 4: sub-vistas de Gimnasio (Entrenar / Rangos / Historial / Top).
+    // RONDA 4: sub-vistas de Gimnasio (Entrenar / Rangos / Tests / Historial / Top).
     // Las demas siguen en el DOM (ocultas con 'hidden'), asi renderAll()
     // no se rompe. Al mostrar una vista se refresca lo que le pertenece y
     // se repintan las graficas: un canvas en una sub-vista oculta no se
@@ -4121,7 +4140,7 @@ class AthleticsApp {
             btn.classList.toggle('active', active);
             btn.setAttribute('aria-selected', active ? 'true' : 'false');
         });
-        ['entrenar', 'rangos', 'historial', 'top'].forEach(v => {
+        GYM_VIEWS.forEach(v => {
             document.getElementById(`gym-view-${v}`)?.classList.toggle('hidden', v !== view);
         });
         if (view === 'entrenar') this.actualizarCalculadoraSlider();
