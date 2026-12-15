@@ -143,7 +143,9 @@ h2.text-amber-500, h3.text-amber-500 { color: var(--ink) !important; }
     border-bottom: 1px solid var(--line); text-align: left; font-weight: 600;
 }
 .picker-row:hover { background: var(--surface-2); }
-.picker-row-plus { font-size: 1.4rem; font-weight: 700; color: var(--accent-strong); }
+.picker-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-right: 10px; }
+.picker-row-note { color: var(--ink-2); font-size: 0.72rem; font-weight: 600; line-height: 1.35; }
+.picker-row-plus { font-size: 1.4rem; font-weight: 700; color: var(--accent-strong); flex: 0 0 auto; }
 .more-nav-btn { min-height: 56px; border-radius: 14px; }
 /* RONDA 4.1 (P1-10): estado vacio dentro de un grafico. */
 .chart-empty-state { min-height: 180px; display: flex; align-items: center; justify-content: center; }
@@ -733,4 +735,5 @@ body.picker-abierto { overflow: hidden; }
 .rank-sub-ex-pill { font-size: 10px; font-weight: 900; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
 .rank-sub-ex-meta { color: #a1a1aa; font-size: 11px; font-weight: 600; margin-top: 3px; }
 .rank-sub-ex-meta strong { color: #e4e4e7; }
+.rank-sub-ex-note { color: #d4d4d8; font-size: 11px; font-weight: 600; line-height: 1.45; margin-top: 5px; }
 .rank-sub-empty { color: #a1a1aa; font-size: 12px; font-weight: 600; padding: 4px 2px; }

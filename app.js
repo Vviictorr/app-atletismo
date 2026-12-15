@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.24 · 15 dic 2026';
+const APP_VERSION = 'v4.25 · 15 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
 // y en silencio; Android puede agrupar o retrasar el repintado en
@@ -475,11 +475,16 @@ const EXERCISE_GROUPS_KEY = 'athleticsPro_exerciseGroups_v1';
 const EXERCISE_GROUPS = {
     'Piernas': ['Sentadilla Profunda', 'Sentadilla Frontal', 'Sentadilla Goblet', 'Sentadilla Búlgara', 'Peso Muerto', 'Peso Muerto Rumano', 'Hip Thrust', 'Prensa de Piernas', 'Zancadas', 'Curl Femoral', 'Extensión de Cuádriceps', 'Elevación de Gemelos', 'Abductores en Máquina', 'Aductores en Máquina'],
     'Pecho': ['Press Banca', 'Press Banca Inclinado', 'Press con Mancuernas', 'Aperturas con Mancuernas', 'Fondos en Paralelas'],
-    'Espalda': ['Remo con Barra', 'Remo con Mancuerna', 'Dominadas', 'Jalón al Pecho', 'Remo en Polea'],
+    'Espalda': ['Remo con Barra', 'Remo con Mancuerna', 'Dominadas', 'Jalón al Pecho', 'Remo en Polea', 'Tirón Corto de Lanzador'],
     'Hombros': ['Press Militar', 'Elevaciones Laterales', 'Face Pull'],
     'Brazos': ['Curl de Bíceps', 'Curl Martillo', 'Extensión de Tríceps', 'Press Francés'],
     'Core': ['Plancha', 'Plancha Lateral', 'Hollow Hold', 'Crunch Abdominal', 'Rueda Abdominal'],
     'Full Body / Otros': ['Power Clean', 'Arranque', 'Kettlebell Swing', 'Thrusters', 'Burpees']
+};
+// Nota corta visible en el selector y en Rangos para ejercicios cuyo
+// nombre solo no basta para distinguir el gesto exacto.
+const EXERCISE_NOTES = {
+    'Tirón Corto de Lanzador': 'Tumbado boca arriba con toda la espalda sobre un banco alto; brazo lanzador por arriba, mano agarrando la goma con la pesa colgando de ella; mini tirones hacia arriba de pocos centímetros, con el brazo siempre ahí arriba sin rotar; al bajar, deja que estire para ganar elasticidad.'
 };
 const GROUP_ORDER = Object.keys(EXERCISE_GROUPS);
 const EXERCISE_GROUP_MAP = {};
@@ -864,6 +869,7 @@ const EXERCISE_SUBGROUP_MAP = {
     'Abductores en Máquina': 'Abductores', 'Aductores en Máquina': 'Aductores',
     'Remo con Barra': 'Dorsal', 'Remo con Mancuerna': 'Dorsal',
     'Dominadas': 'Dorsal', 'Jalón al Pecho': 'Dorsal', 'Remo en Polea': 'Dorsal',
+    'Tirón Corto de Lanzador': 'Dorsal',
     'Face Pull': 'Trapecio',
     'Press Banca': 'Pecho', 'Press Banca Inclinado': 'Pecho',
     'Press con Mancuernas': 'Pecho', 'Aperturas con Mancuernas': 'Pecho',
@@ -887,7 +893,7 @@ function subgroupForExercise(name) {
     if (n.includes('gluteo') || n.includes('hip thrust') || n.includes('puente')) return 'Glúteos';
     if (n.includes('cuadriceps') || n.includes('sentadilla') || n.includes('prensa') || n.includes('zancada')) return 'Cuádriceps';
     if (n.includes('trapecio') || n.includes('encogimiento') || n.includes('face pull')) return 'Trapecio';
-    if (n.includes('dominada') || n.includes('jalon') || n.includes('remo') || n.includes('dorsal')) return 'Dorsal';
+    if (n.includes('dominada') || n.includes('jalon') || n.includes('remo') || n.includes('dorsal') || n.includes('pullover') || n.includes('tiron corto') || n.includes('lanzador')) return 'Dorsal';
     if (n.includes('biceps') || n.includes('curl')) return 'Bíceps';
     if (n.includes('triceps') || n.includes('press frances')) return 'Tríceps';
     if (n.includes('oblicuo') || n.includes('plancha lateral')) return 'Oblicuos';
@@ -1130,6 +1136,14 @@ const EXERCISE_RANK_PROFILES = {
     'Dominadas':                { group: 'Tirón / Potencia', minRatio: 0.05, maxRatio: 0.60 },
     'Jalón al Pecho':           { group: 'Tirón / Potencia', minRatio: 0.40, maxRatio: 1.80 },
     'Remo en Polea':            { group: 'Tirón / Potencia', minRatio: 0.35, maxRatio: 1.70 },
+    // Tirón corto de lanzador: tumbado boca arriba con toda la
+    // espalda sobre un banco alto; brazo lanzador por arriba (por
+    // detrás de la cabeza, no por el lado), mano agarrando la goma
+    // con la pesa colgando de ella; mini tirones hacia arriba de
+    // pocos centímetros, con el brazo siempre ahí arriba sin rotar,
+    // y al bajar dejando estirar para ganar elasticidad. Se registra
+    // solo la pesa en kg, la goma no se registra.
+    'Tirón Corto de Lanzador':  { group: 'Tirón / Potencia', minRatio: 0.05, maxRatio: 0.55 },
     // Hombros — press total; laterales por mancuerna
     'Press Militar':            { group: 'Empuje (Pecho/Hombro)', minRatio: 0.28, maxRatio: 1.45 },
     'Elevaciones Laterales':    { group: 'Empuje (Pecho/Hombro)', minRatio: 0.05, maxRatio: 0.40 },
@@ -2501,6 +2515,7 @@ class AthleticsApp {
                         <span class="rank-sub-ex-pill" style="background:${rank.bg};color:${rank.color};border:1px solid ${rank.border}">${rank.index >= 0 ? rank.name.toUpperCase() : 'SIN RANGO'}</span>
                     </div>
                     <div class="rank-sub-ex-meta">Trabaja: <strong>${zoneLabel}</strong>${best1RM > 0 ? ` · 1RM: <strong>${best1RM} kg</strong> · ${rank.ratio}× PC` : ' · Sin marca todavía'}</div>
+                    ${EXERCISE_NOTES[ej] ? `<div class="rank-sub-ex-note">${escapeHtml(EXERCISE_NOTES[ej])}</div>` : ''}
                     <div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden mt-1.5"><div class="h-full rounded-full transition-all duration-500" style="${barStyle}"></div></div>
                     <div class="text-[10px] text-zinc-500 mt-1">${nextText}</div>
                     ${hasTech ? `<button type="button" onclick="app.toggleTechnique(this.closest('.rank-sub-exercise'))" class="gym-technique-btn px-2.5 py-1 text-[11px] font-black rounded-lg border transition mt-1.5" aria-expanded="false"><i data-lucide="play" class="w-3.5 h-3.5"></i> Técnica</button>
@@ -4713,7 +4728,10 @@ class AthleticsApp {
             ${items.map(name => {
                 const idx = names.indexOf(name);
                 return `<button type="button" class="picker-row" onclick="app.pickExercise(${idx})">
-                    <span class="picker-row-name">${escapeHtml(name)}</span>
+                    <span class="picker-row-text">
+                        <span class="picker-row-name">${escapeHtml(name)}</span>
+                        ${EXERCISE_NOTES[name] ? `<span class="picker-row-note">${escapeHtml(EXERCISE_NOTES[name])}</span>` : ''}
+                    </span>
                     <span class="picker-row-plus" aria-hidden="true">+</span>
                 </button>`;
             }).join('')}
