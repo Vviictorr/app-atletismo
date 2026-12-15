@@ -24,7 +24,7 @@
     <!-- Google Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
     
-    <link rel="stylesheet" href="styles.css?v=4.19">
+    <link rel="stylesheet" href="styles.css?v=4.21">
 
 </head>
 <body class="min-h-screen flex flex-col">
@@ -829,15 +829,15 @@
             <div id="gym-view-rangos" class="space-y-6 gym-view hidden">
             <!-- 1. PANEL DE RANGOS -->
             <div class="solid-card p-6">
-                <div class="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 pb-6 border-b border-zinc-800/80">
+                <div id="gym-global-card" class="rank-global-card flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
                     <div class="flex items-center gap-4">
                         <div id="gym-global-rank-badge" class="w-16 h-16 rounded-2xl bg-amber-500/15 border-2 border-amber-500 flex flex-col items-center justify-center shadow-lg">
                             <i data-lucide="shield" class="w-7 h-7 text-amber-400"></i>
                         </div>
                         <div>
                             <div class="flex items-center gap-2">
-                                <span class="text-[10px] uppercase font-extrabold tracking-widest text-zinc-400">Rango Global Fuerza</span>
-                                <span class="text-[10px] bg-amber-500/15 text-amber-400 px-2 py-0.5 rounded font-bold border border-amber-500/20">Sistema de Rangos</span>
+                                <span class="text-[10px] uppercase font-extrabold tracking-widest text-zinc-400 whitespace-nowrap">Rango Global</span>
+                                <span class="hidden sm:inline-block text-[10px] bg-amber-500/15 text-amber-400 px-2 py-0.5 rounded font-bold border border-amber-500/20 whitespace-nowrap">Sistema de Rangos</span>
                             </div>
                             <h2 id="gym-global-rank-title" class="text-2xl sm:text-3xl font-black text-white mt-0.5">Hierro I</h2>
                             <p id="gym-global-rank-sub" class="text-xs text-zinc-400 mt-0.5">Registra series o tests para subir de división</p>
@@ -864,10 +864,10 @@
                     </div>
                 </div>
 
-                <!-- RONDA 4.17: muñeco anatómico de rangos por zona -->
+                <!-- RONDA 4.20: muñeco plano de rangos por zona, frente/espalda con giro -->
                 <div class="mt-5">
                     <span class="text-[11px] uppercase font-bold tracking-wider text-zinc-400 block mb-1">Tu cuerpo por rangos</span>
-                    <p class="text-[11px] text-zinc-500 mb-3">Cada zona se tiñe con el color del rango medio de tus ejercicios de esa parte del cuerpo. En gris, zonas sin datos todavía.</p>
+                    <p class="text-[11px] text-zinc-500 mb-3">Cada zona va en el color sólido del rango medio de tus ejercicios de esa parte del cuerpo. En gris, zonas sin datos todavía. Toca el botón circular para girar la figura.</p>
                     <div id="gym-rank-body" class="rank-body-panel">
                         <span class="text-xs text-zinc-500">Cargando figura…</span>
                     </div>
@@ -1366,7 +1366,7 @@
         // previo, asi que no se recarga.
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=4.19').then((reg) => {
+                navigator.serviceWorker.register('./sw.js?v=4.21').then((reg) => {
                     try { reg.update(); } catch (e) {}
                     if (reg) {
                         reg.addEventListener('updatefound', () => {
@@ -1392,6 +1392,6 @@
             });
         }
     </script>
-    <script type="module" src="app.js?v=4.19"></script>
+    <script type="module" src="app.js?v=4.21"></script>
 </body>
 </html>
