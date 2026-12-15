@@ -719,3 +719,20 @@ body.picker-abierto { overflow: hidden; }
 .rank-gem { width: 34px; height: 38px; margin-left: auto; flex: 0 0 auto; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.5)); }
 .rank-body-chip-row { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; width: 100%; }
 .rank-body-chip-zone { color: #a1a1aa; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; margin-right: 2px; }
+
+/* RONDA 4.23: ejercicios por subgrupo en Rangos */
+.rank-sub-card { flex-direction: column; align-items: stretch; gap: 0; }
+.rank-sub-head { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; background: none; border: 0; cursor: pointer; padding: 0; color: #fff; }
+.rank-sub-hint { color: #a1a1aa; font-size: 11px; font-weight: 600; }
+.rank-sub-chevron { margin-left: 2px; color: #d4d4d8; flex: 0 0 auto; }
+.rank-sub-exercises { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.rank-sub-exercises.hidden { display: none; }
+.rank-sub-exercise { background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 10px 12px; }
+.rank-sub-ex-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.rank-sub-ex-name { font-size: 14px; font-weight: 800; color: #fff; min-width: 0; }
+.rank-sub-ex-pill { font-size: 10px; font-weight: 900; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.rank-sub-ex-meta { color: #a1a1aa; font-size: 11px; font-weight: 600; margin-top: 3px; }
+.rank-sub-ex-meta strong { color: #e4e4e7; }
+.rank-sub-empty { color: #a1a1aa; font-size: 12px; font-weight: 600; padding: 4px 2px; }
+.rank-ex-zone { color: #a1a1aa; font-size: 11px; font-weight: 600; margin-bottom: 8px; }
+.rank-ex-zone strong { color: #e4e4e7; }
