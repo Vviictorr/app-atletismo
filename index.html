@@ -24,7 +24,7 @@
     <!-- Google Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
     
-    <link rel="stylesheet" href="styles.css?v=4.25">
+    <link rel="stylesheet" href="styles.css?v=4.26">
 
 </head>
 <body class="min-h-screen flex flex-col">
@@ -335,6 +335,9 @@
             </button>
             <button onclick="app.switchTab('ranking')" class="tab-btn px-5 py-2.5 rounded-lg text-sm transition whitespace-nowrap flex items-center gap-2" data-target="ranking">
                 <i data-lucide="globe" class="w-4 h-4"></i> Ranking Global 🏆
+            </button>
+            <button onclick="app.switchTab('antropometria')" class="tab-btn px-5 py-2.5 rounded-lg text-sm transition whitespace-nowrap flex items-center gap-2" data-target="antropometria">
+                <i data-lucide="ruler" class="w-4 h-4"></i> Antropometría
             </button>
             <button onclick="app.switchTab('copia')" class="tab-btn px-5 py-2.5 rounded-lg text-sm transition whitespace-nowrap flex items-center gap-2" data-target="copia">
                 <i data-lucide="shield-check" class="w-4 h-4"></i> Copia de seguridad
@@ -884,6 +887,10 @@
 
             <!-- Sub-vista: TESTS (test mensual + verificar 1RM real; antes pestana principal, 4.18) -->
             <div id="gym-view-tests" class="space-y-6 gym-view hidden">
+            <button type="button" onclick="app.switchTab('antropometria')" class="solid-card p-4 w-full text-left flex items-center justify-between gap-3">
+                <span><strong class="block">Medidas corporales</strong><span class="text-xs text-zinc-400">Antropometría: peso, perímetros, pliegues y evolución, con guía de dónde medirse.</span></span>
+                <i data-lucide="ruler" class="w-5 h-5 shrink-0"></i>
+            </button>
             <div class="solid-card p-6">
                 <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-4">
                     <div>
@@ -1248,6 +1255,11 @@
             </div>
         </section>
 
+        <!-- TAB: ANTROPOMETRIA (RONDA 4.26, en Mas; acceso desde Tests) -->
+        <section id="tab-antropometria" class="space-y-6 tab-content hidden">
+            <div id="anthro-root" class="space-y-6"></div>
+        </section>
+
         <!-- TAB 8: COPIA DE SEGURIDAD (RONDA 4: sale del Dashboard) -->
         <section id="tab-copia" class="space-y-6 tab-content hidden">
             <div class="solid-card p-6">
@@ -1260,6 +1272,7 @@
                     <div class="bg-[#0e0e12] p-3 rounded-xl border border-zinc-800 text-center"><span class="block text-[10px] uppercase font-bold text-zinc-500">Competiciones</span><span id="backup-count-competiciones" class="text-2xl font-black">0</span></div>
                     <div class="bg-[#0e0e12] p-3 rounded-xl border border-zinc-800 text-center"><span class="block text-[10px] uppercase font-bold text-zinc-500">Ejercicios en catálogo</span><span id="backup-count-ejercicios" class="text-2xl font-black">0</span></div>
                     <div class="bg-[#0e0e12] p-3 rounded-xl border border-zinc-800 text-center"><span class="block text-[10px] uppercase font-bold text-zinc-500">Récords personales (PB)</span><span id="backup-count-pb" class="text-2xl font-black">0</span></div>
+                    <div class="bg-[#0e0e12] p-3 rounded-xl border border-zinc-800 text-center"><span class="block text-[10px] uppercase font-bold text-zinc-500">Mediciones antropometría</span><span id="backup-count-antropometria" class="text-2xl font-black">0</span></div>
                 </div>
             </div>
 
@@ -1273,6 +1286,7 @@
                     <button type="button" onclick="app.exportSectionBackup('gym')" class="px-4 py-2.5 min-h-[48px] bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold rounded-lg border border-zinc-700 transition">Solo gimnasio</button>
                     <button type="button" onclick="app.exportSectionBackup('tests')" class="px-4 py-2.5 min-h-[48px] bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold rounded-lg border border-zinc-700 transition">Solo tests</button>
                     <button type="button" onclick="app.exportSectionBackup('especifico')" class="px-4 py-2.5 min-h-[48px] bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold rounded-lg border border-zinc-700 transition">Solo específico</button>
+                    <button type="button" onclick="app.exportSectionBackup('antropometria')" class="px-4 py-2.5 min-h-[48px] bg-zinc-800 hover:bg-zinc-700 text-white text-xs font-bold rounded-lg border border-zinc-700 transition">Solo antropometría</button>
                 </div>
             </div>
 
@@ -1340,6 +1354,7 @@
             </div>
             <button type="button" onclick="app.closeMoreSheet(); app.switchTab('arcade')" class="more-nav-btn w-full px-4 bg-[var(--surface-2)] border border-[var(--line)] font-bold text-left flex items-center gap-3" data-target="arcade"><i data-lucide="gamepad-2" class="w-5 h-5"></i>Arcade Athletics</button>
             <button type="button" onclick="app.closeMoreSheet(); app.switchTab('ranking')" class="more-nav-btn w-full px-4 bg-[var(--surface-2)] border border-[var(--line)] font-bold text-left flex items-center gap-3" data-target="ranking"><i data-lucide="globe" class="w-5 h-5"></i>Ranking Global</button>
+            <button type="button" onclick="app.closeMoreSheet(); app.switchTab('antropometria')" class="more-nav-btn w-full px-4 bg-[var(--surface-2)] border border-[var(--line)] font-bold text-left flex items-center gap-3" data-target="antropometria"><i data-lucide="ruler" class="w-5 h-5"></i>Antropometría</button>
             <button type="button" onclick="app.closeMoreSheet(); app.switchTab('copia')" class="more-nav-btn w-full px-4 bg-[var(--surface-2)] border border-[var(--line)] font-bold text-left flex items-center gap-3" data-target="copia"><i data-lucide="shield-check" class="w-5 h-5"></i>Copia de seguridad</button>
         </div>
     </div>
@@ -1359,7 +1374,7 @@
         // previo, asi que no se recarga.
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=4.25').then((reg) => {
+                navigator.serviceWorker.register('./sw.js?v=4.26').then((reg) => {
                     try { reg.update(); } catch (e) {}
                     if (reg) {
                         reg.addEventListener('updatefound', () => {
@@ -1385,6 +1400,6 @@
             });
         }
     </script>
-    <script type="module" src="app.js?v=4.25"></script>
+    <script type="module" src="app.js?v=4.26"></script>
 </body>
 </html>

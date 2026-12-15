@@ -737,3 +737,31 @@ body.picker-abierto { overflow: hidden; }
 .rank-sub-ex-meta strong { color: #e4e4e7; }
 .rank-sub-ex-note { color: #d4d4d8; font-size: 11px; font-weight: 600; line-height: 1.45; margin-top: 5px; }
 .rank-sub-empty { color: #a1a1aa; font-size: 12px; font-weight: 600; padding: 4px 2px; }
+
+/* RONDA 4.26: antropometria */
+.anthro-summary { background:#10160f; color:#f4f7f2; border-radius:18px; padding:1.25rem; }
+.anthro-kicker { font-size:11px; text-transform:uppercase; letter-spacing:.08em; font-weight:800; color:var(--volt,#c6f24e); margin-bottom:.75rem; }
+.anthro-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.75rem; }
+@media (min-width:640px){ .anthro-grid{ grid-template-columns:repeat(4,minmax(0,1fr)); } }
+.anthro-stat { background:var(--surface-2); border:1px solid var(--line); border-radius:14px; padding:.8rem; min-width:0; }
+.anthro-summary .anthro-stat { background:rgba(255,255,255,.06); border-color:rgba(255,255,255,.14); }
+.anthro-stat span { display:block; font-size:10px; text-transform:uppercase; letter-spacing:.06em; font-weight:800; opacity:.65; }
+.anthro-stat strong { display:block; font-size:1.35rem; font-weight:900; line-height:1.15; overflow-wrap:anywhere; }
+.anthro-stat small { display:block; font-size:11px; opacity:.7; }
+.anthro-row { display:flex; align-items:center; justify-content:space-between; gap:1rem; padding:.7rem 0; border-top:1px solid var(--line); }
+.anthro-row small { display:block; font-size:11px; opacity:.65; font-weight:400; }
+.anthro-chart { width:100%; height:auto; color:var(--ink-3,#71717a); }
+.anthro-group { border:1px solid var(--line); border-radius:16px; padding:1rem; margin-top:1rem; min-width:0; }
+.anthro-group legend { font-weight:900; padding:0 .4rem; }
+.anthro-form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.8rem; margin-top:.8rem; }
+@media (max-width:480px){ .anthro-form-grid{ grid-template-columns:1fr 1fr; gap:.6rem; } }
+.anthro-field { display:block; min-width:0; }
+.anthro-field > span { display:block; font-size:12px; font-weight:800; margin-bottom:.3rem; }
+.anthro-field input, .anthro-field select { width:100%; padding:.65rem .7rem; border-radius:10px; min-height:44px; }
+.anthro-field small { display:block; font-size:11px; opacity:.68; margin-top:.3rem; line-height:1.35; }
+.anthro-guide-btn, .anthro-mini-btn { flex:0 0 auto; padding:.55rem .8rem; min-height:44px; border-radius:10px; border:1px solid var(--line); background:var(--surface-2); font-size:12px; font-weight:800; }
+.anthro-inline-guide { color:var(--accent-strong); font-weight:800; text-decoration:underline; }
+.anthro-guide-modal { position:fixed; inset:0; z-index:80; }
+.anthro-guide-backdrop { position:absolute; inset:0; background:rgba(0,0,0,.65); }
+.anthro-guide-box { position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); width:min(94vw,520px); max-height:92vh; overflow:auto; background:var(--surface); color:var(--ink); border-radius:18px; padding:1rem; }
+.anthro-guide-img { width:100%; height:auto; border-radius:12px; display:block; }
