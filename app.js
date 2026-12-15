@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.25 · 15 dic 2026';
+const APP_VERSION = 'v4.26 · 16 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
 // y en silencio; Android puede agrupar o retrasar el repintado en
@@ -1241,7 +1241,7 @@ const NAV_STATE_KEY = 'athleticsPro_navState_v1';
 // RONDA 4.18: Tests deja de ser pestaña principal y pasa a sub-vista
 // de Gimnasio (Entrenar / Rangos / Tests / Historial / Top). Un estado
 // guardado viejo con tab='tests' se migra a Gimnasio > Tests al leerlo.
-const APP_TABS = ['dashboard', 'especifico', 'gimnasio', 'competiciones', 'arcade', 'ranking', 'copia'];
+const APP_TABS = ['dashboard', 'especifico', 'gimnasio', 'competiciones', 'arcade', 'ranking', 'antropometria', 'copia'];
 const GYM_VIEWS = ['entrenar', 'rangos', 'tests', 'historial', 'top'];
 function navStateKeyFor(uid) { return NAV_STATE_KEY + ':' + (uid || 'anon'); }
 function normalizeNavTab(tab) { return tab === 'inicio' ? 'dashboard' : (tab === 'tests' ? 'gimnasio' : tab); }
@@ -1376,7 +1376,7 @@ function fmtRemainderKg(v) {
     return String(Math.round(v * 100) / 100).replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '') || '0';
 }
 // Secciones que admite un backup parcial (Ronda 4.1).
-const BACKUP_SECTION_KEYS = ['especifico', 'gym', 'tests', 'competiciones'];
+const BACKUP_SECTION_KEYS = ['especifico', 'gym', 'tests', 'competiciones', 'antropometria'];
 // Fusion de un backup parcial sobre los datos actuales (Ronda 4.1): por id,
 // los registros del archivo sustituyen a los del mismo id y se anaden los
 // nuevos; el resto de secciones NO se toca. Devuelve conteos para el aviso.
@@ -1492,7 +1492,9 @@ class AthleticsApp {
             especifico: [], gym: [], tests: [], competiciones: [], rmBase: {}, rmManual: {},
             ejerciciosCatalogo: [...BASE_EXERCISES],
             customRoutines: [],
-            arcadeRecords: {}
+            arcadeRecords: {},
+            antropometria: [],
+            antropometriaPerfil: {}
         };
     }
 
@@ -4442,6 +4444,7 @@ class AthleticsApp {
         if(tabId === 'gimnasio') this.switchGymView(this._gymView || 'entrenar');
         if(tabId === 'ranking') this.updateRankingDropdown();
         if(tabId === 'copia') this.renderBackupCounts();
+        if(tabId === 'antropometria') this.renderAnthropometry();
     }
 
     // RONDA 4.1 (P0-3): hoja "Mas" de la barra inferior (5 + Mas):
@@ -5132,11 +5135,15 @@ class AthleticsApp {
             rmManual: objField(obj.rmManual, 'rmManual'),
             ejerciciosCatalogo: mergeCatalogue(obj.ejerciciosCatalogo),
             customRoutines: arr(obj.customRoutines, 'customRoutines'),
-            arcadeRecords: objField(obj.arcadeRecords, 'arcadeRecords')
+            arcadeRecords: objField(obj.arcadeRecords, 'arcadeRecords'),
+            // 4.26: copia antigua sin antropometria conserva la actual
+            // (validateBackupData no conoce this.data: se repone al importar).
+            antropometria: obj.antropometria === undefined ? null : arr(obj.antropometria, 'antropometria'),
+            antropometriaPerfil: obj.antropometriaPerfil === undefined ? null : objField(obj.antropometriaPerfil, 'antropometriaPerfil')
         };
         // Cada registro necesita un id estable; si falta, se genera uno (no se
         // inventan datos: solo se completa el identificador tecnico).
-        ['especifico', 'gym', 'tests', 'competiciones'].forEach(k => {
+        ['especifico', 'gym', 'tests', 'competiciones', 'antropometria'].forEach(k => { if (!Array.isArray(data[k])) return;
             data[k] = data[k].filter(x => x && typeof x === 'object').map((x, i) => x.id ? x : { ...x, id: `backup-${Date.now()}-${i}` });
         });
         return data;
@@ -5191,6 +5198,7 @@ class AthleticsApp {
         // secciones) sigue el flujo de siempre: sobrescritura con aviso.
         const present = BACKUP_SECTION_KEYS.filter(k => k in parsed);
         const isPartial = !('userId' in parsed) && present.length > 0 && present.length < BACKUP_SECTION_KEYS.length;
+        // 4.26: un parcial de antropometria tambien puede traer el perfil.
         if (isPartial) {
             let partial;
             try { partial = this.validatePartialBackupData(parsed); }
@@ -5209,7 +5217,9 @@ class AthleticsApp {
         let data;
         try { data = this.validateBackupData(parsed); }
         catch (e) { this.showToast(e.message, 'error'); input.value = ''; return; }
-        const counts = `específico: ${data.especifico.length}, gimnasio: ${data.gym.length}, tests: ${data.tests.length}, competiciones: ${data.competiciones.length}`;
+        if (data.antropometria === null) data.antropometria = this.data.antropometria || [];
+        if (data.antropometriaPerfil === null) data.antropometriaPerfil = this.data.antropometriaPerfil || {};
+        const counts = `específico: ${data.especifico.length}, gimnasio: ${data.gym.length}, tests: ${data.tests.length}, competiciones: ${data.competiciones.length}, antropometría: ${data.antropometria.length}`;
         const ok = await this.showConfirm({ title: 'Restaurar copia de seguridad', message: `Copia con ${counts}. ATENCIÓN: esto SOBRESCRIBIRÁ tus datos actuales en la nube con los del archivo. Esta acción no se puede deshacer.`, confirmText: 'Restaurar y sobrescribir', danger: true });
         if (!ok) { input.value = ''; return; }
         this.data = data;
@@ -5254,7 +5264,9 @@ class AthleticsApp {
                     rmManual: d.rmManual||{},
                     ejerciciosCatalogo: mergeCatalogue(d.ejerciciosCatalogo),
                     customRoutines: d.customRoutines || [],
-                    arcadeRecords: d.arcadeRecords || {}
+                    arcadeRecords: d.arcadeRecords || {},
+                    antropometria: Array.isArray(d.antropometria) ? d.antropometria : [],
+                    antropometriaPerfil: (d.antropometriaPerfil && typeof d.antropometriaPerfil === 'object') ? d.antropometriaPerfil : {}
                 };
 
                 const sortDesc = (a, b) => new Date(b.fecha) - new Date(a.fecha);
@@ -5262,6 +5274,7 @@ class AthleticsApp {
                 this.data.gym.sort(sortDesc);
                 this.data.tests.sort(sortDesc);
                 this.data.competiciones.sort(sortDesc);
+                this.data.antropometria.sort(sortDesc);
 
             } else {
                 this.resetData();
@@ -5297,6 +5310,7 @@ class AthleticsApp {
         if(this.data.gym) this.data.gym.sort(sortDesc);
         if(this.data.tests) this.data.tests.sort(sortDesc);
         if(this.data.competiciones) this.data.competiciones.sort(sortDesc);
+        if(this.data.antropometria) this.data.antropometria.sort(sortDesc);
 
         try {
             const q = query(collection(db, "atletismo_users"), where("userId", "==", this.currentUser.uid));
@@ -5719,6 +5733,331 @@ class AthleticsApp {
         }
     }
 
+    // ---- RONDA 4.26: ANTROPOMETRIA ----
+    // Mediciones fechadas en campos nuevos opcionales (antropometria[]
+    // y antropometriaPerfil{}). Solo se guardan medidas en bruto; todo
+    // lo derivado se recalcula aqui. Nada sale en Top/Ranking.
+    anthroFields() {
+        return [
+            { group: 'Básicas', hint: 'Báscula y pared. Altura y envergadura apenas cambian en un adulto: mídelas 1-2 veces al año.', guide: 'altura', fields: [
+                ['basicas.pesoKg', 'Peso', 'kg', 'Por la mañana, tras ir al baño y antes de desayunar.'],
+                ['basicas.alturaCm', 'Altura', 'cm', 'Descalzo, espalda y talones pegados a la pared, mirada al frente.'],
+                ['basicas.envergaduraCm', 'Envergadura', 'cm', 'Brazos en cruz contra la pared, de punta a punta de los dedos medios.'],
+                ['basicas.alturaSentadoCm', 'Altura sentado', 'cm', 'Sentado en una silla dura contra la pared: del asiento a lo más alto de la cabeza.', 'sentado'],
+                ['longitudes.brazoLanzadorCm', 'Brazo lanzador', 'cm', 'Del hueso del hombro a la punta del dedo medio, brazo estirado.'],
+                ['longitudes.manoCm', 'Longitud de mano', 'cm', 'De la muñeca a la punta del dedo medio.'],
+            ]},
+            { group: 'Perímetros', hint: 'Con cinta métrica, en frío y sin «bombeo» de entrenar. Cinta pegada a la piel, horizontal y sin apretar.', guide: 'superior', fields: [
+                ['perimetros.cuelloCm', 'Cuello', 'cm', 'Justo por debajo de la nuez.'],
+                ['perimetros.pechoCm', 'Pecho', 'cm', 'A la altura del pezón, pasando por debajo de las axilas, tras soltar el aire normal.'],
+                ['perimetros.cinturaOmbligoCm', 'Cintura (ombligo)', 'cm', 'A la altura del ombligo. Es la que usa el método Navy.', 'inferior'],
+                ['perimetros.cinturaMinimaCm', 'Cintura mínima', 'cm', 'La parte más estrecha entre las costillas y la cadera (medida ISAK).', 'inferior'],
+                ['perimetros.caderaCm', 'Cadera / glúteo', 'cm', 'Por la parte más ancha de los glúteos, cinta horizontal. Queda por debajo de la elástica del pantalón.', 'inferior'],
+                ['perimetros.brazoFlexionadoDCm', 'Brazo flexionado D', 'cm', 'En lo más grueso del bíceps, con el brazo flexionado y apretando.'],
+                ['perimetros.brazoFlexionadoICm', 'Brazo flexionado I', 'cm', 'Igual que el derecho, en el brazo izquierdo.'],
+                ['perimetros.brazoRelajadoDCm', 'Brazo relajado D', 'cm', 'En lo más grueso, brazo colgando relajado.'],
+                ['perimetros.brazoRelajadoICm', 'Brazo relajado I', 'cm', 'Igual que el derecho, en el brazo izquierdo.'],
+                ['perimetros.antebrazoDCm', 'Antebrazo D', 'cm', 'En lo más grueso del antebrazo, puño sin apretar.'],
+                ['perimetros.antebrazoICm', 'Antebrazo I', 'cm', 'Igual que el derecho, en el izquierdo.'],
+                ['perimetros.musloMedioCm', 'Muslo medio', 'cm', 'En el punto medio entre la cadera y la rodilla, de pie con el peso repartido.', 'inferior'],
+                ['perimetros.pantorrillaCm', 'Pantorrilla', 'cm', 'En la parte más gruesa de la pantorrilla.', 'inferior'],
+            ]},
+            { group: 'Pliegues (opcional)', hint: 'Solo si tienes plicómetro y alguien que te mida: la espalda no te la puedes medir bien tú solo. Siempre la misma persona, si puede ser.', guide: 'pliegues', fields: [
+                ['pliegues.tricepsMm', 'Tríceps', 'mm', 'Parte trasera del brazo, en el punto medio entre hombro y codo.'],
+                ['pliegues.subescapularMm', 'Subescapular', 'mm', 'Justo por debajo de la punta inferior del omóplato.'],
+                ['pliegues.bicepsMm', 'Bíceps', 'mm', 'Parte delantera del brazo, en el mismo punto medio que el tríceps.'],
+                ['pliegues.crestaIliacaMm', 'Cresta ilíaca', 'mm', 'Sobre el hueso de la cadera, en el lateral.'],
+                ['pliegues.supraespinalMm', 'Supraespinal', 'mm', 'Encima de la cresta ilíaca, hacia la parte delantera.'],
+                ['pliegues.abdominalMm', 'Abdominal', 'mm', 'A unos 5 cm a la derecha del ombligo.'],
+                ['pliegues.musloAnteriorMm', 'Muslo anterior', 'mm', 'Parte delantera del muslo, en su punto medio.'],
+                ['pliegues.pantorrillaMedialMm', 'Pantorrilla medial', 'mm', 'Cara interna de la pantorrilla, en su parte más gruesa.'],
+            ]},
+            { group: 'Diámetros (opcional)', hint: 'Con paquímetro. Sirven para el somatotipo; apenas cambian en un adulto.', guide: 'pliegues', fields: [
+                ['diametros.humeroCm', 'Diámetro de húmero (codo)', 'cm', 'Entre los dos huesos del codo, brazo flexionado 90°.'],
+                ['diametros.femurCm', 'Diámetro de fémur (rodilla)', 'cm', 'Entre los dos huesos de la rodilla, sentado con la rodilla a 90°.'],
+                ['diametros.biacromialCm', 'Ancho de hombros', 'cm', 'De hueso a hueso de los hombros por detrás.'],
+                ['diametros.biiliocristalCm', 'Ancho de pelvis', 'cm', 'Entre los dos huesos laterales de la cadera.'],
+            ]},
+        ];
+    }
+    anthroGet(m, path) {
+        if (!m) return null;
+        const v = path.split('.').reduce((o, k) => (o && typeof o === 'object') ? o[k] : null, m);
+        const n = parseFloat(v);
+        return isFinite(n) && n > 0 ? n : null;
+    }
+    anthroAge(fecha) {
+        const dob = this.data.antropometriaPerfil?.fechaNacimiento;
+        if (!dob || !fecha) return null;
+        const a = new Date(dob), b = new Date(fecha);
+        if (isNaN(a) || isNaN(b)) return null;
+        let age = b.getFullYear() - a.getFullYear();
+        if (b < new Date(b.getFullYear(), a.getMonth(), a.getDate())) age--;
+        return age >= 5 && age <= 100 ? age : null;
+    }
+    // Calculos derivados de una medicion. Devuelve solo lo que los
+    // datos permiten; el % de grasa siempre con metodo y margen.
+    anthroCalc(m) {
+        const g = p => this.anthroGet(m, p);
+        const peso = g('basicas.pesoKg'), altura = g('basicas.alturaCm');
+        const sexo = this.data.antropometriaPerfil?.sexo || '';
+        const out = {};
+        if (peso && altura) {
+            out.imc = peso / Math.pow(altura / 100, 2);
+            out.rohrer = peso / Math.pow(altura / 100, 3);
+            out.hwr = altura / Math.cbrt(peso);
+        }
+        const env = g('basicas.envergaduraCm'), sentado = g('basicas.alturaSentadoCm');
+        if (env && altura) { out.envRel = env / altura * 100; out.envDif = env - altura; }
+        if (sentado && altura) { out.cormico = sentado / altura * 100; out.piernaEst = altura - sentado; }
+        const cint = g('perimetros.cinturaOmbligoCm'), cad = g('perimetros.caderaCm'), cuello = g('perimetros.cuelloCm');
+        if (cint && altura) out.cinturaAltura = cint / altura;
+        if (cint && cad) out.cinturaCadera = cint / cad;
+        const asym = (d, i) => (d && i) ? (d - i) / ((d + i) / 2) * 100 : null;
+        out.asimBrazo = asym(g('perimetros.brazoFlexionadoDCm'), g('perimetros.brazoFlexionadoICm'));
+        out.asimAntebrazo = asym(g('perimetros.antebrazoDCm'), g('perimetros.antebrazoICm'));
+        const pl = k => g('pliegues.' + k);
+        const s6keys = ['tricepsMm', 'subescapularMm', 'supraespinalMm', 'abdominalMm', 'musloAnteriorMm', 'pantorrillaMedialMm'];
+        if (s6keys.every(k => pl(k))) out.suma6 = s6keys.reduce((a, k) => a + pl(k), 0);
+        if (out.suma6 && pl('bicepsMm') && pl('crestaIliacaMm')) out.suma8 = out.suma6 + pl('bicepsMm') + pl('crestaIliacaMm');
+        out.grasa = [];
+        if (out.suma6 && sexo === 'hombre') out.grasa.push({ metodo: 'Carter (Σ6 pliegues)', pct: 0.1051 * out.suma6 + 2.585, margen: 'el que seguimos' });
+        const s4 = ['tricepsMm', 'subescapularMm', 'supraespinalMm', 'abdominalMm'];
+        if (s4.every(k => pl(k)) && sexo === 'hombre') out.grasa.push({ metodo: 'Faulkner (Σ4 pliegues)', pct: 0.153 * s4.reduce((a, k) => a + pl(k), 0) + 5.783, margen: 'orientativo' });
+        if (altura && cuello && cint && sexo) {
+            let D = null;
+            if (sexo === 'hombre' && cint > cuello) D = 1.0324 - 0.19077 * Math.log10(cint - cuello) + 0.15456 * Math.log10(altura);
+            if (sexo === 'mujer' && cad && (cint + cad) > cuello) D = 1.29579 - 0.35004 * Math.log10(cint + cad - cuello) + 0.22100 * Math.log10(altura);
+            if (D && D > 0.9 && D < 1.10) out.grasa.push({ metodo: 'Navy (solo cinta)', pct: 495 / D - 450, margen: '±3,5 puntos aprox.' });
+        }
+        out.grasa = out.grasa.filter(x => x.pct > 1 && x.pct < 60);
+        const principal = out.grasa[0];
+        if (principal && peso && altura) {
+            out.masaGrasa = peso * principal.pct / 100;
+            out.masaLibre = peso - out.masaGrasa;
+            out.ffmi = out.masaLibre / Math.pow(altura / 100, 2);
+            out.grasaPrincipal = principal;
+        }
+        // Somatotipo Heath-Carter (10 medidas).
+        const hum = g('diametros.humeroCm'), fem = g('diametros.femurCm');
+        const brazoF = g('perimetros.brazoFlexionadoDCm'), pant = g('perimetros.pantorrillaCm');
+        if (altura && peso && hum && fem && brazoF && pant && pl('tricepsMm') && pl('subescapularMm') && pl('supraespinalMm') && pl('pantorrillaMedialMm')) {
+            const X = (pl('tricepsMm') + pl('subescapularMm') + pl('supraespinalMm')) * 170.18 / altura;
+            const endo = -0.7182 + 0.1451 * X - 0.00068 * X * X + 0.0000014 * X * X * X;
+            const brazoCorr = brazoF - pl('tricepsMm') / 10;
+            const pantCorr = pant - pl('pantorrillaMedialMm') / 10;
+            const meso = 0.858 * hum + 0.601 * fem + 0.188 * brazoCorr + 0.161 * pantCorr - 0.131 * altura + 4.5;
+            const hwr = altura / Math.cbrt(peso);
+            const ecto = hwr >= 40.75 ? 0.732 * hwr - 28.58 : (hwr > 38.25 ? 0.463 * hwr - 17.63 : 0.1);
+            out.somatotipo = { endo, meso, ecto };
+        }
+        return out;
+    }
+    anthroFmt(v, dec = 1) {
+        if (v == null || !isFinite(v)) return '—';
+        return v.toFixed(dec).replace('.', ',');
+    }
+    async anthroLoadGuides() {
+        if (window.ANTHRO_GUIDES) return window.ANTHRO_GUIDES;
+        if (!this._anthroGuidesPromise) {
+            this._anthroGuidesPromise = new Promise((resolve, reject) => {
+                const sc = document.createElement('script');
+                sc.src = './antropometria-guias.js';
+                sc.onload = () => resolve(window.ANTHRO_GUIDES || {});
+                sc.onerror = reject;
+                document.head.appendChild(sc);
+            });
+        }
+        return this._anthroGuidesPromise;
+    }
+    async anthroShowGuide(key, title) {
+        const guides = await this.anthroLoadGuides().catch(() => ({}));
+        const src = guides[key];
+        let modal = document.getElementById('anthro-guide-modal');
+        if (!modal) {
+            modal = document.createElement('div');
+            modal.id = 'anthro-guide-modal';
+            modal.className = 'anthro-guide-modal hidden';
+            modal.innerHTML = '<div class="anthro-guide-backdrop" onclick="app.anthroCloseGuide()"></div><div class="anthro-guide-box" role="dialog" aria-modal="true"><div class="flex items-center justify-between gap-3 mb-2"><h3 id="anthro-guide-title" class="font-black"></h3><button type="button" class="btn-icono px-3 text-xl font-black" aria-label="Cerrar" onclick="app.anthroCloseGuide()">✕</button></div><div id="anthro-guide-body"></div></div>';
+            document.body.appendChild(modal);
+        }
+        document.getElementById('anthro-guide-title').textContent = title || 'Dónde medirse';
+        document.getElementById('anthro-guide-body').innerHTML = src
+            ? `<img src="${src}" alt="${escapeHtml(title || 'Guía de medición')}" class="anthro-guide-img">`
+            : '<p class="text-sm text-zinc-400">No se pudo cargar la guía. Revisa la conexión y vuelve a intentarlo.</p>';
+        modal.classList.remove('hidden');
+    }
+    anthroCloseGuide() { document.getElementById('anthro-guide-modal')?.classList.add('hidden'); }
+    anthroChartSVG(metric) {
+        const list = [...(this.data.antropometria || [])].sort((a, b) => new Date(a.fecha) - new Date(b.fecha));
+        const series = {
+            peso: { label: 'Peso (kg)', color: '#5da400', val: m => this.anthroGet(m, 'basicas.pesoKg') },
+            suma6: { label: 'Σ6 pliegues (mm)', color: '#18181b', val: m => this.anthroCalc(m).suma6 || null },
+            cintura: { label: 'Cintura ombligo (cm)', color: '#b45309', val: m => this.anthroGet(m, 'perimetros.cinturaOmbligoCm') },
+            brazo: { label: 'Brazo flexionado lanzador (cm)', color: '#0369a1', val: m => this.anthroGet(m, this.data.antropometriaPerfil?.manoLanzadora === 'izquierda' ? 'perimetros.brazoFlexionadoICm' : 'perimetros.brazoFlexionadoDCm') },
+        };
+        const s = series[metric] || series.peso;
+        const pts = list.map(m => ({ fecha: m.fecha, v: s.val(m) })).filter(p => p.v != null);
+        if (pts.length < 2) return '<p class="text-xs text-zinc-500">Con dos mediciones o más aquí verás tu evolución. Sin objetivos de peso ni comparaciones con otros: solo tu tendencia.</p>';
+        const W = 640, H = 220, P = 34;
+        const vs = pts.map(p => p.v);
+        let min = Math.min(...vs), max = Math.max(...vs);
+        if (max - min < 1) { max += 0.5; min -= 0.5; }
+        const x = i => P + i * (W - 2 * P) / (pts.length - 1);
+        const y = v => H - P - (v - min) / (max - min) * (H - 2 * P);
+        const line = pts.map((p, i) => `${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ');
+        const dots = pts.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.v)}" r="5" fill="${s.color}"><title>${escapeHtml(p.fecha)}: ${this.anthroFmt(p.v)}</title></circle>`).join('');
+        const labels = pts.map((p, i) => (i === 0 || i === pts.length - 1 || pts.length <= 6)
+            ? `<text x="${x(i)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="currentColor">${escapeHtml(String(p.fecha).slice(5))}</text>` : '').join('');
+        return `<svg viewBox="0 0 ${W} ${H}" class="anthro-chart" role="img" aria-label="Evolución de ${escapeHtml(s.label)}">
+            <line x1="${P}" y1="${H - P}" x2="${W - P}" y2="${H - P}" stroke="currentColor" opacity="0.25"/>
+            <polyline points="${line}" fill="none" stroke="${s.color}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+            ${dots}${labels}
+            <text x="${x(pts.length - 1)}" y="${Math.max(14, y(pts[pts.length - 1].v) - 10)}" text-anchor="middle" font-size="13" font-weight="800" fill="${s.color}">${this.anthroFmt(pts[pts.length - 1].v)}</text>
+        </svg><p class="text-[11px] text-zinc-500">${escapeHtml(s.label)} · cada punto es una medición fechada.</p>`;
+    }
+    renderAnthropometry() {
+        const root = document.getElementById('anthro-root');
+        if (!root) return;
+        const list = [...(this.data.antropometria || [])].sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
+        const latest = list[0] || null;
+        const calc = latest ? this.anthroCalc(latest) : {};
+        const perfil = this.data.antropometriaPerfil || {};
+        const metric = this._anthroMetric || 'peso';
+        const card = (label, val, sub) => `<div class="anthro-stat"><span>${label}</span><strong>${val}</strong>${sub ? `<small>${sub}</small>` : ''}</div>`;
+        const summary = latest ? `<div class="anthro-summary">
+            <p class="anthro-kicker">Última medición · ${escapeHtml(latest.fecha)}</p>
+            <div class="anthro-grid">
+                ${card('Peso', this.anthroGet(latest, 'basicas.pesoKg') ? this.anthroFmt(this.anthroGet(latest, 'basicas.pesoKg')) + ' kg' : '—')}
+                ${card('Σ6 pliegues', calc.suma6 ? this.anthroFmt(calc.suma6, 0) + ' mm' : '—', calc.suma6 ? 'lo que seguimos en el tiempo' : 'sin pliegues todavía')}
+                ${card('Envergadura', this.anthroGet(latest, 'basicas.envergaduraCm') ? this.anthroFmt(this.anthroGet(latest, 'basicas.envergaduraCm'), 0) + ' cm' : '—', calc.envDif != null ? (calc.envDif >= 0 ? '+' : '') + this.anthroFmt(calc.envDif) + ' cm sobre tu altura' : '')}
+                ${card('Somatotipo', calc.somatotipo ? `${this.anthroFmt(calc.somatotipo.endo)}–${this.anthroFmt(calc.somatotipo.meso)}–${this.anthroFmt(calc.somatotipo.ecto)}` : '—', calc.somatotipo ? 'endo · meso · ecto' : 'faltan pliegues/diámetros')}
+            </div>
+            <p class="text-xs mt-3 opacity-80">El % de grasa es una estimación, no una medida: según la ecuación puede variar varios puntos con los mismos datos. Por eso seguimos la suma de pliegues y los perímetros, y el % va siempre con su método al lado.</p>
+        </div>` : `<div class="solid-card p-6"><h3 class="font-black mb-1">Aún no hay mediciones</h3><p class="text-sm text-zinc-400">Empieza con cinta y báscula: peso, altura, envergadura y los perímetros que puedas. Solo la fecha es obligatoria; rellena lo que tengas y la app calcula únicamente lo que tus datos permiten.</p></div>`;
+        const indices = latest ? `<div class="solid-card p-6"><h3 class="font-black mb-3">Proporciones e índices</h3><div class="anthro-grid">
+            ${card('IMC', this.anthroFmt(calc.imc), 'no distingue músculo de grasa')}
+            ${card('Índice ponderal', this.anthroFmt(calc.rohrer), 'peso / altura³')}
+            ${card('Envergadura / altura', calc.envRel ? this.anthroFmt(calc.envRel) + ' %' : '—')}
+            ${card('Índice córmico', calc.cormico ? this.anthroFmt(calc.cormico) + ' %' : '—', 'tronco / altura')}
+            ${card('Pierna estimada', calc.piernaEst ? this.anthroFmt(calc.piernaEst) + ' cm' : '—', 'altura − sentado')}
+            ${card('Cintura / altura', this.anthroFmt(calc.cinturaAltura, 2))}
+            ${card('Asimetría brazo', calc.asimBrazo != null ? (calc.asimBrazo >= 0 ? '+' : '') + this.anthroFmt(calc.asimBrazo) + ' %' : '—', 'derecho frente a izquierdo')}
+            ${card('Asimetría antebrazo', calc.asimAntebrazo != null ? (calc.asimAntebrazo >= 0 ? '+' : '') + this.anthroFmt(calc.asimAntebrazo) + ' %' : '—', 'derecho frente a izquierdo')}
+        </div>
+        ${calc.grasa?.length ? `<h4 class="font-black mt-5 mb-2">Composición estimada</h4>${calc.grasa.map(gr => `<div class="anthro-row"><span>${escapeHtml(gr.metodo)}<small>${escapeHtml(gr.margen)}</small></span><strong>${this.anthroFmt(gr.pct)} %</strong></div>`).join('')}
+        ${calc.masaLibre ? `<div class="anthro-row"><span>Masa libre de grasa / FFMI<small>hereda el error del % principal (${escapeHtml(calc.grasaPrincipal.metodo)})</small></span><strong>${this.anthroFmt(calc.masaLibre)} kg · ${this.anthroFmt(calc.ffmi)}</strong></div>` : ''}` : '<p class="text-xs text-zinc-500 mt-3">Para estimar % de grasa hace falta tu sexo en el perfil de abajo y, según el método, pliegues o cuello + cintura + altura.</p>'}
+        </div>` : '';
+        const chart = latest ? `<div class="solid-card p-6"><div class="flex items-center justify-between gap-3 mb-2"><h3 class="font-black">Evolución</h3>
+            <select aria-label="Métrica de evolución" onchange="app._anthroMetric=this.value; app.renderAnthropometry()" class="px-3 py-2 text-xs font-bold rounded-lg">
+                ${[['peso', 'Peso'], ['suma6', 'Σ6 pliegues'], ['cintura', 'Cintura'], ['brazo', 'Brazo lanzador']].map(([v, l]) => `<option value="${v}" ${metric === v ? 'selected' : ''}>${l}</option>`).join('')}
+            </select></div>${this.anthroChartSVG(metric)}</div>` : '';
+        const groupsHTML = this.anthroFields().map(gr => `<fieldset class="anthro-group"><legend>${escapeHtml(gr.group)}</legend>
+            <div class="flex items-start justify-between gap-3"><p class="text-xs text-zinc-500">${escapeHtml(gr.hint)}</p>
+            <button type="button" class="anthro-guide-btn" onclick="app.anthroShowGuide('${gr.guide}', 'Dónde medirse: ${escapeHtml(gr.group)}')">Ver guía</button></div>
+            <div class="anthro-form-grid">${gr.fields.map(([path, label, unit, how, guide]) => `<label class="anthro-field"><span>${escapeHtml(label)} <small>(${unit})</small></span>
+                <input type="number" inputmode="decimal" step="0.1" min="0" data-anthro-field="${path}" placeholder="—">
+                <small>${escapeHtml(how)}${guide ? ` <button type="button" class="anthro-inline-guide" onclick="event.preventDefault(); app.anthroShowGuide('${guide}', 'Dónde medirse: ${escapeHtml(label)}')">Ver imagen</button>` : ''}</small></label>`).join('')}
+            </div></fieldset>`).join('');
+        const editing = this._anthroEditingId ? list.find(m => m.id === this._anthroEditingId) : null;
+        const form = `<form id="anthro-form" class="solid-card p-6" onsubmit="event.preventDefault(); app.saveAnthropometry()">
+            <h3 class="font-black mb-1">${editing ? 'Editar medición' : 'Nueva medición'}</h3>
+            <p class="text-xs text-zinc-500 mb-4">Solo la fecha es obligatoria. Mídete por la mañana, en frío, siempre en el mismo orden; si puedes, dos veces y apunta la media.</p>
+            <div class="anthro-form-grid">
+                <label class="anthro-field"><span>Fecha</span><input type="date" id="anthro-fecha" required value="${escapeHtml(editing?.fecha || new Date().toISOString().split('T')[0])}"></label>
+                <label class="anthro-field"><span>Sexo (para las ecuaciones)</span><select id="anthro-sexo"><option value="">Sin indicar</option><option value="hombre" ${perfil.sexo === 'hombre' ? 'selected' : ''}>Hombre</option><option value="mujer" ${perfil.sexo === 'mujer' ? 'selected' : ''}>Mujer</option></select><small>Solo se usa para elegir la ecuación de % de grasa.</small></label>
+                <label class="anthro-field"><span>Fecha de nacimiento</span><input type="date" id="anthro-nacimiento" value="${escapeHtml(perfil.fechaNacimiento || '')}"><small>Para la edad exacta en cada medición.</small></label>
+                <label class="anthro-field"><span>Mano lanzadora</span><select id="anthro-mano"><option value="derecha" ${perfil.manoLanzadora !== 'izquierda' ? 'selected' : ''}>Derecha</option><option value="izquierda" ${perfil.manoLanzadora === 'izquierda' ? 'selected' : ''}>Izquierda</option></select></label>
+                <label class="anthro-field"><span>¿Quién te midió?</span><select id="anthro-medido-por"><option value="yo">Yo</option><option value="otra persona">Otra persona</option></select><small>Cambiar de medidor puede mover los pliegues más que un mes de entrenamiento.</small></label>
+                <label class="anthro-field"><span>Notas</span><input type="text" id="anthro-notas" placeholder="Opcional" value="${escapeHtml(editing?.notas || '')}"></label>
+            </div>
+            ${groupsHTML}
+            <div class="flex flex-wrap gap-2 mt-4">
+                <button type="submit" class="px-5 py-3 min-h-[48px] bg-amber-500 hover:bg-amber-400 text-black text-sm font-black rounded-xl">${editing ? 'Guardar cambios' : 'Guardar medición'}</button>
+                ${editing ? '<button type="button" onclick="app._anthroEditingId=null; app.renderAnthropometry()" class="px-4 py-3 min-h-[48px] bg-zinc-800 text-white text-sm font-bold rounded-xl border border-zinc-700">Cancelar edición</button>' : ''}
+            </div>
+        </form>`;
+        const history = list.length ? `<div class="solid-card p-6"><h3 class="font-black mb-3">Historial de mediciones</h3>${list.map(m => {
+            const c = this.anthroCalc(m);
+            const bits = [];
+            if (this.anthroGet(m, 'basicas.pesoKg')) bits.push(this.anthroFmt(this.anthroGet(m, 'basicas.pesoKg')) + ' kg');
+            if (c.suma6) bits.push('Σ6 ' + this.anthroFmt(c.suma6, 0) + ' mm');
+            if (this.anthroGet(m, 'perimetros.cinturaOmbligoCm')) bits.push('cintura ' + this.anthroFmt(this.anthroGet(m, 'perimetros.cinturaOmbligoCm')) + ' cm');
+            return `<div class="anthro-row"><span><strong>${escapeHtml(m.fecha)}</strong><small>${escapeHtml(bits.join(' · ') || 'Sin medidas')}${m.notas ? ' · ' + escapeHtml(m.notas) : ''}</small></span>
+                <span class="flex gap-2"><button type="button" class="anthro-mini-btn" onclick="app.editAnthropometry('${escapeHtml(m.id)}')">Editar</button>
+                <button type="button" class="anthro-mini-btn" onclick="app.deleteAnthropometry('${escapeHtml(m.id)}')">Borrar</button></span></div>`;
+        }).join('')}</div>` : '';
+        root.innerHTML = `<div class="solid-card p-6"><h2 class="text-lg font-bold mb-1 flex items-center gap-2"><i data-lucide="ruler" class="w-5 h-5"></i> Antropometría</h2>
+            <p class="text-xs text-zinc-400">Tus medidas y cómo cambian con la temporada. No hay un cuerpo ideal de jabalinista: esto es contexto y evolución, nunca un objetivo ni una comparación con otros. Nada de esto sale en el Top.</p></div>
+            ${summary}${chart}${indices}${form}${history}`;
+        if (editing) {
+            root.querySelectorAll('[data-anthro-field]').forEach(inp => {
+                const v = this.anthroGet(editing, inp.dataset.anthroField);
+                if (v != null) inp.value = v;
+            });
+            const mp = document.getElementById('anthro-medido-por');
+            if (mp && editing.contexto?.medidoPor) mp.value = editing.contexto.medidoPor;
+        }
+        safeCreateIcons();
+    }
+    editAnthropometry(id) {
+        this._anthroEditingId = id;
+        this.renderAnthropometry();
+        document.getElementById('anthro-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    async deleteAnthropometry(id) {
+        const ok = await this.showConfirm({ title: '¿Borrar medición?', message: 'Se eliminará esta medición de tu historial. No se puede deshacer.', confirmText: 'Borrar', danger: true });
+        if (!ok) return;
+        this.data.antropometria = (this.data.antropometria || []).filter(m => m.id !== id);
+        if (this._anthroEditingId === id) this._anthroEditingId = null;
+        await this.saveToCloud();
+        this.renderAnthropometry();
+        this.renderBackupCounts();
+        this.showToast('Medición borrada', 'success');
+    }
+    async saveAnthropometry() {
+        const fecha = document.getElementById('anthro-fecha')?.value;
+        if (!fecha) { this.showToast('Pon la fecha de la medición.', 'error'); return; }
+        const rec = { id: this._anthroEditingId || ('anthro-' + Date.now()), fecha, notas: document.getElementById('anthro-notas')?.value.trim() || '',
+            basicas: {}, longitudes: {}, perimetros: {}, pliegues: {}, diametros: {},
+            contexto: { medidoPor: document.getElementById('anthro-medido-por')?.value || 'yo', protocoloVersion: 1 } };
+        let count = 0;
+        document.querySelectorAll('[data-anthro-field]').forEach(inp => {
+            const v = parseFloat(String(inp.value).replace(',', '.'));
+            if (!isFinite(v) || v <= 0) return;
+            const [group, key] = inp.dataset.anthroField.split('.');
+            rec[group][key] = v;
+            count++;
+        });
+        if (!count) { this.showToast('Apunta al menos una medida.', 'error'); return; }
+        this.data.antropometriaPerfil = {
+            sexo: document.getElementById('anthro-sexo')?.value || '',
+            fechaNacimiento: document.getElementById('anthro-nacimiento')?.value || '',
+            manoLanzadora: document.getElementById('anthro-mano')?.value || 'derecha',
+        };
+        const list = (this.data.antropometria || []).filter(m => m.id !== rec.id);
+        list.push(rec);
+        list.sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
+        this.data.antropometria = list;
+        this._anthroEditingId = null;
+        // Solo la medicion mas reciente puede actualizar el peso de Rangos,
+        // y solo si Victor lo confirma; una antigua nunca lo sobrescribe.
+        const isLatest = list[0] && list[0].id === rec.id;
+        const peso = rec.basicas.pesoKg;
+        if (isLatest && peso && Math.abs(peso - (this.data.bodyWeight || 0)) > 0.01) {
+            const ok = await this.showConfirm({ title: 'Actualizar peso corporal', message: `Esta es tu medición más reciente (${peso} kg). ¿Actualizo también el peso corporal que usan los Rangos? Ahora es ${this.data.bodyWeight || 75} kg.`, confirmText: 'Actualizar peso' });
+            if (ok) {
+                this.data.bodyWeight = peso;
+                const bw = document.getElementById('gym-bodyweight-input');
+                if (bw) bw.value = peso;
+            }
+        }
+        await this.saveToCloud();
+        this.renderAnthropometry();
+        this.renderBackupCounts();
+        this.showToast('Medición guardada', 'success');
+    }
+
     renderAll() {
         const statEsp = document.getElementById('stat-esp');
         const statLanz = document.getElementById('stat-lanz-count');
@@ -5745,6 +6084,7 @@ class AthleticsApp {
         this.renderCompeticionesList();
         this.renderPBSummary(pbs);
         this.renderBackupCounts();
+        this.renderAnthropometry();
         this.renderCharts();
         
         safeCreateIcons();
@@ -5763,6 +6103,7 @@ class AthleticsApp {
         set('backup-count-competiciones', this.data.competiciones.length);
         set('backup-count-ejercicios', this.data.ejerciciosCatalogo.length);
         set('backup-count-pb', Object.keys(this.computePBs()).length);
+        set('backup-count-antropometria', (this.data.antropometria || []).length);
     }
 
     renderEspecificoList() {
