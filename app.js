@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.21 · 15 dic 2026';
+const APP_VERSION = 'v4.22 · 15 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
 // y en silencio; Android puede agrupar o retrasar el repintado en
@@ -473,7 +473,7 @@ const EXERCISE_GROUPS_KEY = 'athleticsPro_exerciseGroups_v1';
 // EXERCISE_RANK_PROFILES por ejercicio, con la escala por familia de
 // getExerciseProfile() como fallback para ejercicios personalizados).
 const EXERCISE_GROUPS = {
-    'Piernas': ['Sentadilla Profunda', 'Sentadilla Frontal', 'Sentadilla Goblet', 'Sentadilla Búlgara', 'Peso Muerto', 'Peso Muerto Rumano', 'Hip Thrust', 'Prensa de Piernas', 'Zancadas', 'Curl Femoral', 'Extensión de Cuádriceps', 'Elevación de Gemelos'],
+    'Piernas': ['Sentadilla Profunda', 'Sentadilla Frontal', 'Sentadilla Goblet', 'Sentadilla Búlgara', 'Peso Muerto', 'Peso Muerto Rumano', 'Hip Thrust', 'Prensa de Piernas', 'Zancadas', 'Curl Femoral', 'Extensión de Cuádriceps', 'Elevación de Gemelos', 'Abductores en Máquina', 'Aductores en Máquina'],
     'Pecho': ['Press Banca', 'Press Banca Inclinado', 'Press con Mancuernas', 'Aperturas con Mancuernas', 'Fondos en Paralelas'],
     'Espalda': ['Remo con Barra', 'Remo con Mancuerna', 'Dominadas', 'Jalón al Pecho', 'Remo en Polea'],
     'Hombros': ['Press Militar', 'Elevaciones Laterales', 'Face Pull'],
@@ -838,16 +838,83 @@ function loadTechniqueAsset(pat) {
 // Solo lectura de los datos ya guardados: no toca Firebase.
 // ==========================================
 const RANK_BODY_ZONES = ['Pecho', 'Espalda', 'Hombros', 'Brazos', 'Piernas', 'Core'];
-// Color semilla de cada zona en la imagen generada (frente: magenta=
-// pecho, rojo=hombros, amarillo=brazos, naranja=core, azul=piernas;
-// espalda: magenta=espalda y el resto igual). Se clasifica por tono.
-function rankBodyZoneForHue(h, view) {
-    if (h >= 180 && h < 250) return 'Piernas';
-    if (h >= 315 && h < 347) return view === 'espalda' ? 'Espalda' : 'Pecho';
-    if (h >= 347 || h < 15) return 'Hombros';
-    if (h >= 15 && h < 40) return 'Core';
-    if (h >= 40 && h < 75) return 'Brazos';
+// RONDA 4.22: desglose por subgrupos musculares (pedido de Victor con
+// captura de Symmetry). Cada ejercicio cuenta en su subgrupo PRINCIPAL;
+// los compuestos no reparten su rango entre secundarios para no inflar
+// subgrupos sin trabajo directo. Abductores/Aductores en Maquina
+// entraron en el catalogo en esta misma ronda para que esos dos
+// subgrupos puedan tener rango (sin tecnica animada de momento).
+const RANK_SUBGROUPS = [
+    { zone: 'Piernas', subs: ['Cuádriceps', 'Glúteos', 'Femoral', 'Gemelos', 'Aductores', 'Abductores'] },
+    { zone: 'Espalda', subs: ['Dorsal', 'Trapecio'] },
+    { zone: 'Pecho', subs: ['Pecho'] },
+    { zone: 'Hombros', subs: ['Hombros'] },
+    { zone: 'Brazos', subs: ['Bíceps', 'Tríceps'] },
+    { zone: 'Core', subs: ['Abdomen', 'Oblicuos'] }
+];
+const RANK_SUBGROUP_LIST = RANK_SUBGROUPS.flatMap(g => g.subs);
+const EXERCISE_SUBGROUP_MAP = {
+    'Sentadilla Profunda': 'Cuádriceps', 'Sentadilla Frontal': 'Cuádriceps',
+    'Sentadilla Goblet': 'Cuádriceps', 'Sentadilla Búlgara': 'Cuádriceps',
+    'Prensa de Piernas': 'Cuádriceps', 'Zancadas': 'Cuádriceps',
+    'Extensión de Cuádriceps': 'Cuádriceps',
+    'Hip Thrust': 'Glúteos', 'Peso Muerto': 'Glúteos',
+    'Peso Muerto Rumano': 'Femoral', 'Curl Femoral': 'Femoral',
+    'Elevación de Gemelos': 'Gemelos',
+    'Abductores en Máquina': 'Abductores', 'Aductores en Máquina': 'Aductores',
+    'Remo con Barra': 'Dorsal', 'Remo con Mancuerna': 'Dorsal',
+    'Dominadas': 'Dorsal', 'Jalón al Pecho': 'Dorsal', 'Remo en Polea': 'Dorsal',
+    'Face Pull': 'Trapecio',
+    'Press Banca': 'Pecho', 'Press Banca Inclinado': 'Pecho',
+    'Press con Mancuernas': 'Pecho', 'Aperturas con Mancuernas': 'Pecho',
+    'Fondos en Paralelas': 'Pecho',
+    'Press Militar': 'Hombros', 'Elevaciones Laterales': 'Hombros',
+    'Curl de Bíceps': 'Bíceps', 'Curl Martillo': 'Bíceps',
+    'Extensión de Tríceps': 'Tríceps', 'Press Francés': 'Tríceps',
+    'Plancha': 'Abdomen', 'Hollow Hold': 'Abdomen',
+    'Crunch Abdominal': 'Abdomen', 'Rueda Abdominal': 'Abdomen',
+    'Plancha Lateral': 'Oblicuos'
+    // Full Body (Power Clean, Arranque, Kettlebell Swing, Thrusters,
+    // Burpees): sin subgrupo; cuentan en el rango global, no tiñen zona.
+};
+function subgroupForExercise(name) {
+    if (EXERCISE_SUBGROUP_MAP[name]) return EXERCISE_SUBGROUP_MAP[name];
+    const n = normalizeSearch(name);
+    if (n.includes('abductor')) return 'Abductores';
+    if (n.includes('aductor')) return 'Aductores';
+    if (n.includes('gemelo') || n.includes('pantorrilla') || n.includes('soleo')) return 'Gemelos';
+    if (n.includes('femoral') || n.includes('isquio')) return 'Femoral';
+    if (n.includes('gluteo') || n.includes('hip thrust') || n.includes('puente')) return 'Glúteos';
+    if (n.includes('cuadriceps') || n.includes('sentadilla') || n.includes('prensa') || n.includes('zancada')) return 'Cuádriceps';
+    if (n.includes('trapecio') || n.includes('encogimiento') || n.includes('face pull')) return 'Trapecio';
+    if (n.includes('dominada') || n.includes('jalon') || n.includes('remo') || n.includes('dorsal')) return 'Dorsal';
+    if (n.includes('biceps') || n.includes('curl')) return 'Bíceps';
+    if (n.includes('triceps') || n.includes('press frances')) return 'Tríceps';
+    if (n.includes('oblicuo') || n.includes('plancha lateral')) return 'Oblicuos';
+    if (n.includes('abdominal') || n.includes('crunch') || n.includes('plancha') || n.includes('hollow')) return 'Abdomen';
+    if (n.includes('hombro') || n.includes('militar') || n.includes('laterales')) return 'Hombros';
+    if (n.includes('pecho') || n.includes('banca') || n.includes('apertura') || n.includes('fondos')) return 'Pecho';
     return null;
+}
+// Subgrupo de cada pixel de la figura semilla: cada MUSCULO entero va
+// pintado en la semilla con un tono propio y separable (segmentacion
+// por componentes exactos de la figura, siguiendo el contorno blanco
+// de cada musculo), asi el color del rango rellena la forma completa
+// del musculo sin cortes rectos ni bloques. La rodilla frontal va en
+// gris oscuro en la propia semilla y no se recolorea.
+const RANK_SEED_HUES = {
+    'Cuádriceps': 210, 'Glúteos': 280, 'Femoral': 160, 'Gemelos': 120,
+    'Aductores': 190, 'Abductores': 240, 'Dorsal': 330, 'Trapecio': 300,
+    'Pecho': 350, 'Hombros': 10, 'Bíceps': 55, 'Tríceps': 35,
+    'Abdomen': 75, 'Oblicuos': 95
+};
+function rankBodySubgroupForHue(h) {
+    let best = null, bestDist = 999;
+    for (const [sub, seedHue] of Object.entries(RANK_SEED_HUES)) {
+        const dist = Math.min(Math.abs(h - seedHue), 360 - Math.abs(h - seedHue));
+        if (dist < bestDist) { bestDist = dist; best = sub; }
+    }
+    return bestDist <= 14 ? best : null;
 }
 function hexToRgb(hex) {
     const n = parseInt(hex.replace('#', ''), 16);
@@ -867,41 +934,46 @@ function loadRankBodyAsset() {
     }
     return _rankBodyAssetPromise;
 }
-// Pinta la figura de una vista recoloreando cada zona con el color
-// de su rango (fill(zona) -> hex; sin datos = gris oscuro). Los
-// pixeles blanco/negro (contorno, cabeza, manos) quedan intactos y
-// los bordes suavizados se mezclan con blanco o negro segun el caso.
-function paintRankBodyFigure(canvas, view, fill) {
+// Recolorea una imagen semilla: fill(subgrupo) -> hex. Con crop
+// [x0,y0,x1,y1] normalizado pinta solo ese recorte (miniaturas), y con
+// onlySubgroup deja el resto de zonas en gris.
+function paintRankSeed(canvas, view, fill, crop, onlySubgroup) {
     return loadRankBodyAsset().then(() => new Promise((resolve) => {
         const img = new Image();
         img.onload = () => {
-            canvas.width = img.naturalWidth;
-            canvas.height = img.naturalHeight;
+            const W = img.naturalWidth, H = img.naturalHeight;
+            const [cx0, cy0, cx1, cy1] = crop || [0, 0, 1, 1];
+            const sx = Math.round(cx0 * W), sy = Math.round(cy0 * H);
+            const sw = Math.round((cx1 - cx0) * W), sh = Math.round((cy1 - cy0) * H);
+            canvas.width = sw; canvas.height = sh;
             const ctx = canvas.getContext('2d');
-            ctx.drawImage(img, 0, 0);
-            const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+            const data = ctx.getImageData(0, 0, sw, sh);
             const px = data.data;
-            const zoneRgb = {};
-            RANK_BODY_ZONES.forEach(z => { zoneRgb[z] = hexToRgb(fill(z)); });
-            for (let i = 0; i < px.length; i += 4) {
-                const r = px[i], g = px[i + 1], b = px[i + 2];
-                const max = Math.max(r, g, b), min = Math.min(r, g, b);
-                const d = max - min;
-                if (max < 30 || d < 28) continue; // negro/blanco/gris: intacto
-                let h;
-                if (max === r) h = ((g - b) / d) % 6;
-                else if (max === g) h = (b - r) / d + 2;
-                else h = (r - g) / d + 4;
-                h = (h * 60 + 360) % 360;
-                const zone = rankBodyZoneForHue(h, view);
-                if (!zone) continue;
-                const s = d / max; // saturacion: 1 en el interior plano
-                const a = Math.min(1, s * 1.7);
-                const base = max > 215 ? 255 : 0; // borde contra blanco o negro
-                const [tr, tg, tb] = zoneRgb[zone];
-                px[i] = Math.round(base + (tr - base) * a);
-                px[i + 1] = Math.round(base + (tg - base) * a);
-                px[i + 2] = Math.round(base + (tb - base) * a);
+            const subRgb = {};
+            RANK_SUBGROUP_LIST.forEach(s => { subRgb[s] = hexToRgb(fill(s)); });
+            const grey = hexToRgb('#3a3a41');
+            for (let y = 0; y < sh; y++) {
+                for (let x = 0; x < sw; x++) {
+                    const i = (y * sw + x) * 4;
+                    const r = px[i], g = px[i + 1], b = px[i + 2];
+                    const max = Math.max(r, g, b), min = Math.min(r, g, b);
+                    const d = max - min;
+                    if (max < 30 || d < 28) continue;
+                    let h;
+                    if (max === r) h = ((g - b) / d) % 6;
+                    else if (max === g) h = (b - r) / d + 2;
+                    else h = (r - g) / d + 4;
+                    h = (h * 60 + 360) % 360;
+                    const sub = rankBodySubgroupForHue(h);
+                    if (!sub) continue;
+                    const [tr, tg, tb] = (onlySubgroup && sub !== onlySubgroup) ? grey : subRgb[sub];
+                    const a = Math.min(1, (d / max) * 1.7);
+                    const base = max > 215 ? 255 : 0;
+                    px[i] = Math.round(base + (tr - base) * a);
+                    px[i + 1] = Math.round(base + (tg - base) * a);
+                    px[i + 2] = Math.round(base + (tb - base) * a);
+                }
             }
             ctx.putImageData(data, 0, 0);
             canvas.dataset.painted = '1';
@@ -910,6 +982,38 @@ function paintRankBodyFigure(canvas, view, fill) {
         img.onerror = () => resolve();
         img.src = window.RANK_BODY_IMAGES[view];
     })).catch(() => {});
+}
+function paintRankBodyFigure(canvas, view, fill) {
+    return paintRankSeed(canvas, view, fill, null, null);
+}
+// Recorte de la figura para la miniatura circular de cada subgrupo/grupo.
+const RANK_THUMB_CROPS = {
+    'Cuádriceps': ['frente', 0.22, 0.43, 0.78, 0.70],
+    'Glúteos': ['espalda', 0.22, 0.37, 0.78, 0.59],
+    'Femoral': ['espalda', 0.22, 0.47, 0.78, 0.72],
+    'Gemelos': ['espalda', 0.22, 0.65, 0.78, 0.91],
+    'Aductores': ['frente', 0.26, 0.43, 0.74, 0.69],
+    'Abductores': ['espalda', 0.22, 0.37, 0.78, 0.61],
+    'Dorsal': ['espalda', 0.16, 0.13, 0.84, 0.47],
+    'Trapecio': ['espalda', 0.18, 0.11, 0.82, 0.33],
+    'Pecho': ['frente', 0.16, 0.13, 0.84, 0.35],
+    'Hombros': ['frente', 0.14, 0.13, 0.86, 0.37],
+    'Bíceps': ['frente', 0.12, 0.19, 0.88, 0.43],
+    'Tríceps': ['espalda', 0.12, 0.19, 0.88, 0.43],
+    'Abdomen': ['frente', 0.24, 0.25, 0.76, 0.51],
+    'Oblicuos': ['frente', 0.24, 0.25, 0.76, 0.51],
+    'Piernas': ['frente', 0.22, 0.43, 0.78, 0.91],
+    'Espalda': ['espalda', 0.16, 0.11, 0.84, 0.47],
+    'Brazos': ['frente', 0.12, 0.19, 0.88, 0.43],
+    'Core': ['frente', 0.24, 0.25, 0.76, 0.51]
+};
+// Gema propia del rango (SVG, sin assets de terceros).
+function rankGemSVG(color) {
+    return `<svg class="rank-gem" viewBox="0 0 40 44" aria-hidden="true">
+        <path d="M20 2 L34 12 L20 42 L6 12 Z" fill="${color}" opacity="0.92"/>
+        <path d="M6 12 H34 M20 2 L14 12 L20 42 L26 12 L20 2" fill="none" stroke="rgba(255,255,255,0.55)" stroke-width="1.6"/>
+        <path d="M14 12 H26" stroke="rgba(255,255,255,0.55)" stroke-width="1.6"/>
+    </svg>`;
 }
 
 // ==========================================
@@ -1011,6 +1115,8 @@ const EXERCISE_RANK_PROFILES = {
     'Curl Femoral':             { group: 'Pierna / Cadera', minRatio: 0.20, maxRatio: 1.10 },
     'Extensión de Cuádriceps':  { group: 'Pierna / Cadera', minRatio: 0.25, maxRatio: 1.30 },
     'Elevación de Gemelos':     { group: 'Pierna / Cadera', minRatio: 0.40, maxRatio: 2.00 },
+    'Abductores en Máquina':    { group: 'Pierna / Cadera', minRatio: 0.20, maxRatio: 1.10 },
+    'Aductores en Máquina':     { group: 'Pierna / Cadera', minRatio: 0.20, maxRatio: 1.10 },
     // Pecho — banca total; mancuernas por mancuerna
     'Press Banca':              { group: 'Empuje (Pecho/Hombro)', minRatio: 0.40, maxRatio: 2.15 },
     'Press Banca Inclinado':    { group: 'Empuje (Pecho/Hombro)', minRatio: 0.35, maxRatio: 1.90 },
@@ -2314,6 +2420,9 @@ class AthleticsApp {
         // el muñeco de Rangos. Full Body no tiñe una zona concreta.
         const zoneIndices = {};
         RANK_BODY_ZONES.forEach(z => { zoneIndices[z] = []; });
+        // RONDA 4.22: indices por subgrupo muscular.
+        const subgroupIndices = {};
+        RANK_SUBGROUP_LIST.forEach(s => { subgroupIndices[s] = []; });
 
         exGrid.innerHTML = this.data.ejerciciosCatalogo.map(ej => {
             const best1RM = this.getBest1RMForExercise(ej);
@@ -2323,6 +2432,8 @@ class AthleticsApp {
                 if (muscleBuckets[rank.group]) muscleBuckets[rank.group].push(rank.index);
                 const zone = EXERCISE_GROUP_MAP[ej] || this._customGroups?.[ej];
                 if (zoneIndices[zone]) zoneIndices[zone].push(rank.index);
+                const sub = subgroupForExercise(ej);
+                if (sub && subgroupIndices[sub]) subgroupIndices[sub].push(rank.index);
             }
 
             // RONDA 4.1 (P0-4): el rango Olimpico es estatico (borde
@@ -2368,26 +2479,69 @@ class AthleticsApp {
         exGrid.querySelectorAll('.rank-ex-card').forEach(card => this.renderTechnique(card));
         safeCreateIcons();
 
-        muscleGrid.innerHTML = Object.entries(muscleBuckets).map(([groupName, indices]) => {
-            const avgIdx = indices.length > 0 ? Math.round(indices.reduce((a, b) => a + b, 0) / indices.length) : -1;
-            const tier = avgIdx >= 0 ? RANK_TIERS[avgIdx] : { name: 'Sin Datos', color: '#71717a', bg: 'rgba(39,39,42,0.5)', border: '#3f3f46' };
-            const cardClass = tier.isOlympic ? 'rank-olympic-chromatic' : '';
-            const textClass = '';
-            return `
-                <div class="bg-[#0e0e12] px-4 py-3 rounded-xl border flex items-center justify-between ${cardClass}" style="border-color: ${tier.border}">
-                    <div>
-                        <span class="text-[10px] uppercase font-bold text-zinc-500 block">${groupName}</span>
-                        <span class="text-sm font-black mt-0.5 block ${textClass}" style="color: ${tier.color}">${tier.name}</span>
-                    </div>
-                    <div class="w-9 h-9 rounded-lg flex items-center justify-center" style="background: ${tier.bg}; color: ${tier.color}">
-                        <i data-lucide="shield-check" class="w-5 h-5"></i>
-                    </div>
-                </div>
-            `;
+        // RONDA 4.22: tarjetas de grupo desplegables estilo Symmetry
+        // (captura de Victor): grupo con rango medio y contador
+        // subgrupos con rango/total; dentro, tarjeta por subgrupo con
+        // miniatura circular de la zona, rango en su color o SIN RANGO
+        // en gris, y gema del rango a la derecha. Las 3 tarjetas
+        // resumen anteriores quedan integradas en estos grupos.
+        const meanTier = (idx) => idx && idx.length
+            ? RANK_TIERS[Math.round(idx.reduce((a, b) => a + b, 0) / idx.length)] : null;
+        const solidOf = (tier) => !tier ? '#26262b' : (tier.isOlympic ? '#d9a521' : tier.color);
+        this._rankSubgroupTier = {};
+        RANK_SUBGROUP_LIST.forEach(s => { this._rankSubgroupTier[s] = meanTier(subgroupIndices[s]); });
+        this._rankZoneTier = {};
+        // Rango del grupo = media de los rangos de sus subgrupos con datos
+        // (asi Hombros no hereda el Face Pull, que cuenta en Trapecio).
+        RANK_SUBGROUPS.forEach(({ zone, subs }) => {
+            const subMeans = subs.map(s => subgroupIndices[s]).filter(a => a.length)
+                .map(a => a.reduce((x, y) => x + y, 0) / a.length);
+            this._rankZoneTier[zone] = subMeans.length
+                ? RANK_TIERS[Math.round(subMeans.reduce((a, b) => a + b, 0) / subMeans.length)] : null;
+        });
+        muscleGrid.innerHTML = RANK_SUBGROUPS.map(({ zone, subs }, gi) => {
+            const zTier = this._rankZoneTier[zone];
+            const withRank = subs.filter(s => this._rankSubgroupTier[s]).length;
+            const open = gi === 0; // Piernas desplegado, como en la captura
+            const subCards = subs.map(s => {
+                const tier = this._rankSubgroupTier[s];
+                const col = solidOf(tier);
+                return `<div class="rank-sub-card" style="border-color:${tier ? tier.border : '#2c2c31'};background:linear-gradient(135deg, ${tier ? tier.bg : 'rgba(39,39,42,0.35)'}, rgba(0,0,0,0.25))">
+                    <span class="rank-sub-thumb"><canvas class="rank-thumb-canvas" data-thumb="${s}"></canvas></span>
+                    <span class="rank-sub-text">
+                        <span class="rank-sub-name">${s}</span>
+                        <span class="rank-sub-rank" style="color:${tier ? col : '#8b8b93'}">${tier ? tier.name.toUpperCase() : 'SIN RANGO'}</span>
+                    </span>
+                    ${tier ? rankGemSVG(col) : ''}
+                </div>`;
+            }).join('');
+            return `<div class="rank-group-card" style="border-color:${zTier ? zTier.border : '#2c2c31'};background:linear-gradient(135deg, ${zTier ? zTier.bg : 'rgba(39,39,42,0.35)'}, rgba(0,0,0,0.25))">
+                <button type="button" class="rank-group-head" onclick="app.toggleRankGroup(this)" aria-expanded="${open}">
+                    <span class="rank-group-thumb"><canvas class="rank-thumb-canvas" data-thumb="${zone}"></canvas></span>
+                    <span class="rank-sub-text">
+                        <span class="rank-group-name">${zone}</span>
+                        <span class="rank-sub-rank" style="color:${zTier ? solidOf(zTier) : '#8b8b93'}">${zTier ? zTier.name.toUpperCase() : 'SIN RANGO'} <span class="rank-group-count">· ${withRank}/${subs.length}</span></span>
+                    </span>
+                    <i data-lucide="chevron-${open ? 'up' : 'down'}" class="w-6 h-6 rank-group-chevron"></i>
+                </button>
+                <div class="rank-group-body ${open ? '' : 'hidden'}">${subCards}</div>
+            </div>`;
         }).join('');
+        // Miniaturas: recorte de la figura con solo su zona en color.
+        muscleGrid.querySelectorAll('.rank-thumb-canvas').forEach(c => {
+            const name = c.dataset.thumb;
+            const cropDef = RANK_THUMB_CROPS[name];
+            if (!cropDef) return;
+            const [view, x0, y0, x1, y1] = cropDef;
+            const isZone = RANK_BODY_ZONES.includes(name);
+            paintRankSeed(c, view,
+                (sub) => solidOf(this._rankSubgroupTier[sub]),
+                [x0, y0, x1, y1],
+                isZone ? null : name);
+        });
 
         // RONDA 4.17: muñeco frontal/trasero teñido por zona.
-        this.renderRankBody(zoneIndices);
+        this.renderRankBody(subgroupIndices);
 
         const globalBadge = document.getElementById('gym-global-rank-badge');
         const globalCard = document.getElementById('gym-global-card');
@@ -2431,28 +2585,32 @@ class AthleticsApp {
         safeCreateIcons();
     }
 
-    // RONDA 4.20: figura plana frente/espalda con botón de girar,
-    // cada zona en color sólido de su rango medio. zoneIndices:
-    // {zona: [índices de rango de sus ejercicios]}. Sin datos: gris.
-    renderRankBody(zoneIndices) {
+    // RONDA 4.22: figura plana frente/espalda con botón de girar, cada
+    // SUBGRUPO en el color sólido de su rango medio (cuádriceps, femoral,
+    // glúteos, gemelos, aductores, abductores, dorsal, trapecio, bíceps,
+    // tríceps, abdomen, oblicuos...). subgroupIndices: {subgrupo: [índices]}.
+    renderRankBody(subgroupIndices) {
         const panel = document.getElementById('gym-rank-body');
         if (!panel) return;
-        const zoneTier = {};
-        RANK_BODY_ZONES.forEach(z => {
-            const idx = zoneIndices?.[z] || [];
-            zoneTier[z] = idx.length
+        const subTier = {};
+        RANK_SUBGROUP_LIST.forEach(s => {
+            const idx = subgroupIndices?.[s] || [];
+            subTier[s] = idx.length
                 ? RANK_TIERS[Math.round(idx.reduce((a, b) => a + b, 0) / idx.length)]
                 : null;
         });
         const solid = (tier) => !tier ? '#26262b' : (tier.isOlympic ? '#d9a521' : tier.color);
-        const fill = (zone) => solid(zoneTier[zone]);
-        const chips = RANK_BODY_ZONES.map(z => {
-            const tier = zoneTier[z];
-            return `<span class="rank-body-chip" style="border-color:${tier ? tier.border : '#3f3f46'}">
-                <span class="rank-body-dot" style="background:${solid(tier)}"></span>
-                ${z} · <strong style="color:${tier ? solid(tier) : '#a1a1aa'}">${tier ? tier.name : 'Sin datos'}</strong>
-            </span>`;
-        }).join('');
+        const fill = (sub) => solid(subTier[sub]);
+        const chips = RANK_SUBGROUPS.map(({ zone, subs }) =>
+            `<div class="rank-body-chip-row"><span class="rank-body-chip-zone">${zone}</span>` +
+            subs.map(s => {
+                const tier = subTier[s];
+                return `<span class="rank-body-chip" style="border-color:${tier ? tier.border : '#3f3f46'}">
+                    <span class="rank-body-dot" style="background:${solid(tier)}"></span>
+                    ${s} · <strong style="color:${tier ? solid(tier) : '#a1a1aa'}">${tier ? tier.name : 'Sin rango'}</strong>
+                </span>`;
+            }).join('') + `</div>`
+        ).join('');
         const scaleTiers = [...new Map(RANK_TIERS.map(t => [t.tier, t])).values()];
         const scale = scaleTiers.map(t =>
             `<span class="rank-body-scale-item"><span class="rank-body-dot" style="background:${solid(t)}"></span>${t.tier}</span>`
@@ -2461,13 +2619,30 @@ class AthleticsApp {
             <button type="button" class="rank-body-flip" onclick="app.flipRankBody()" aria-label="Girar la figura para ver la espalda" title="Girar">
                 <i data-lucide="rotate-3d" class="w-6 h-6"></i>
             </button>
-            <div class="rank-body-fig" data-view="frente"><canvas class="rank-body-canvas" data-view="frente" role="img" aria-label="Figura de frente con cada zona en el color de su rango"></canvas></div>
-            <div class="rank-body-fig hidden" data-view="espalda"><canvas class="rank-body-canvas" data-view="espalda" role="img" aria-label="Figura de espaldas con cada zona en el color de su rango"></canvas></div>
+            <div class="rank-body-fig" data-view="frente"><canvas class="rank-body-canvas" data-view="frente" role="img" aria-label="Figura de frente con cada subgrupo muscular en el color de su rango"></canvas></div>
+            <div class="rank-body-fig hidden" data-view="espalda"><canvas class="rank-body-canvas" data-view="espalda" role="img" aria-label="Figura de espaldas con cada subgrupo muscular en el color de su rango"></canvas></div>
             <div class="rank-body-caption" id="rank-body-caption">Frente</div>
             <div class="rank-body-chips">${chips}</div>
             <div class="rank-body-scale">${scale}</div>`;
         panel.querySelectorAll('.rank-body-canvas').forEach(c => paintRankBodyFigure(c, c.dataset.view, fill));
         safeCreateIcons();
+    }
+
+    // RONDA 4.22: despliega/pliega la tarjeta de un grupo muscular.
+    toggleRankGroup(btn) {
+        const card = btn.closest('.rank-group-card');
+        if (!card) return;
+        const body = card.querySelector('.rank-group-body');
+        const nowHidden = body.classList.toggle('hidden');
+        btn.setAttribute('aria-expanded', String(!nowHidden));
+        const chev = btn.querySelector('.rank-group-chevron');
+        if (chev) {
+            const icon = document.createElement('i');
+            icon.setAttribute('data-lucide', nowHidden ? 'chevron-down' : 'chevron-up');
+            icon.className = 'w-6 h-6 rank-group-chevron';
+            chev.replaceWith(icon);
+            safeCreateIcons();
+        }
     }
 
     // RONDA 4.20: gira el muñeco de rangos frente <-> espalda.
