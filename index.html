@@ -24,7 +24,7 @@
     <!-- Google Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
     
-    <link rel="stylesheet" href="styles.css?v=4.23">
+    <link rel="stylesheet" href="styles.css?v=4.24">
 
 </head>
 <body class="min-h-screen flex flex-col">
@@ -878,13 +878,6 @@
                     <div id="gym-muscle-ranks-grid" class="rank-groups"></div>
                 </div>
 
-                <div class="mt-6">
-                    <div class="flex items-center justify-between mb-3">
-                        <span class="text-[11px] uppercase font-bold tracking-wider text-zinc-400">Rangos por Ejercicio (Hierro → Olímpico)</span>
-                        <span class="text-[10px] text-zinc-500">Basado en tu mejor 1RM estimado</span>
-                    </div>
-                    <div id="gym-exercise-ranks-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3"></div>
-                </div>
             </div>
 
             </div>
@@ -1366,7 +1359,7 @@
         // previo, asi que no se recarga.
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=4.23').then((reg) => {
+                navigator.serviceWorker.register('./sw.js?v=4.24').then((reg) => {
                     try { reg.update(); } catch (e) {}
                     if (reg) {
                         reg.addEventListener('updatefound', () => {
@@ -1392,6 +1385,6 @@
             });
         }
     </script>
-    <script type="module" src="app.js?v=4.23"></script>
+    <script type="module" src="app.js?v=4.24"></script>
 </body>
 </html>
