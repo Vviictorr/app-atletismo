@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.13 · 14 dic 2026';
+const APP_VERSION = 'v4.16 · 15 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
 // y en silencio; Android puede agrupar o retrasar el repintado en
@@ -488,7 +488,7 @@ Object.entries(EXERCISE_GROUPS).forEach(([g, list]) => list.forEach(e => { EXERC
 const BASE_EXERCISES = GROUP_ORDER.flatMap(g => EXERCISE_GROUPS[g]);
 
 // ==========================================
-// RONDA 4.13: tecnica animada por PATRONES de movimiento.
+// RONDA 4.13/4.14: tecnica animada por PATRONES de movimiento.
 // Figura anatomica 3D oscura estilo Symmetry (musculatura realista,
 // pantalon blanco, discos claros, zonas trabajadas en voltio) en
 // video generado directamente, fluido y en bucle sin corte, desde
@@ -501,8 +501,23 @@ const BASE_EXERCISES = GROUP_ORDER.flatMap(g => EXERCISE_GROUPS[g]);
 // en paralelas, face pull, curl martillo, extension de
 // cuadriceps y peso muerto rumano (hip thrust rehecho en la
 // tanda 5: espalda encima del borde del banco, gluteo en
-// voltio e isquios en verde menor). Remo y press militar
-// quedan senalados para rehacer: los reintentos salieron peor.
+// voltio e isquios en verde menor). Tanda nocturna v4.14:
+// press frances, curl femoral y zancadas nuevos, y press
+// militar rehecho frontal (barra nivelada, baja a claviculas)
+// sustituyendo al anterior. Remo sigue senalado: el reintento
+// redujo el balanceo del torso a la mitad pero no lo elimino.
+// Gemelos descartado: la cabeza se salia del encuadre arriba.
+// Tanda nocturna v4.15: press con mancuernas, remo en polea y
+// plancha lateral nuevos. Descartados: aperturas (se convertia
+// en press alterno), remo con mancuerna (verde invertido:
+// deltoides en voltio y dorsal en verde menor) y gemelos (el
+// talon nunca baja bajo el borde, sin fase de estiramiento).
+// Tanda v4.16: crunch abdominal nuevo. Descartados: aperturas
+// (al cerrar flexiona el codo y se convierte en press), remo
+// con mancuerna (rota el torso y el dorsal desaparece arriba)
+// y remo con barra (balanceo 16%, peor que el actual). Hollow
+// hold y gemelos sin video: limite diario de generacion (429);
+// pose de gemelos lista en atletismo-pruebas/gemelos5/.
 // ==========================================
 const TECHNIQUE_PATTERNS = {
     sentadilla: {
@@ -547,8 +562,8 @@ const TECHNIQUE_PATTERNS = {
     },
     militar: {
         title: 'Press militar',
-        asset: './technique-press-militar.js', videoVar: 'TECHNIQUE_OHP_VIDEO', posterVar: 'TECHNIQUE_OHP_POSTER', ratio: '440 / 902', width: '250px',
-        durationMs: 3370,
+        asset: './technique-press-militar.js', videoVar: 'TECHNIQUE_OHP_VIDEO', posterVar: 'TECHNIQUE_OHP_POSTER', ratio: '448 / 896', width: '240px',
+        durationMs: 4460,
         cues: [
             'Barra a la altura de las clavículas, antebrazos verticales y glúteo y abdomen apretados.',
             'Empuja la barra en línea recta sobre la cabeza sin arquear la espalda ni ayudarte con las piernas.',
@@ -694,6 +709,76 @@ const TECHNIQUE_PATTERNS = {
             'Desliza la barra pegada a muslos y tibias, espalda neutra, bajando solo hasta donde la cadera deja de ir atrás, sin buscar el suelo.',
             'Sube empujando la cadera adelante y apretando el glúteo hasta quedar de pie, sin echar la espalda atrás.'
         ],
+    },
+    pressFrances: {
+        title: 'Press francés',
+        asset: './technique-press-frances.js', videoVar: 'TECHNIQUE_FRENCHPRESS_VIDEO', posterVar: 'TECHNIQUE_FRENCHPRESS_POSTER', ratio: '480 / 372',
+        durationMs: 2625,
+        cues: [
+            'Tumbado en el banco, brazos verticales y codos fijos apuntando al techo: solo se mueve el antebrazo. Si los codos caen hacia el torso, se convierte en press cerrado.',
+            'Baja la barra controlada en arco corto hasta la frente o justo detrás de la cabeza, sin rebotar.',
+            'Extiende los codos sin abrirlos ni bloquear de golpe, con los pies firmes y la espalda apoyada sin arquear en exceso.'
+        ],
+    },
+    curlFemoral: {
+        title: 'Curl femoral',
+        asset: './technique-curl-femoral.js', videoVar: 'TECHNIQUE_LEGCURL_VIDEO', posterVar: 'TECHNIQUE_LEGCURL_POSTER', ratio: '480 / 272',
+        durationMs: 4420,
+        cues: [
+            'Cadera y muslos pegados al banco durante todo el ciclo: si la cadera se despega, parte del trabajo se lo lleva la zona lumbar.',
+            'Rodillas alineadas con el eje de la máquina y rodillo sobre el tendón de Aquiles, justo encima del talón, no sobre el gemelo.',
+            'Lleva los talones hacia el glúteo con una pausa breve y baja controlado en 2-3 segundos hasta casi extender, sin dejar caer el peso.'
+        ],
+    },
+    zancadas: {
+        title: 'Zancadas',
+        asset: './technique-zancadas.js', videoVar: 'TECHNIQUE_LUNGE_VIDEO', posterVar: 'TECHNIQUE_LUNGE_POSTER', ratio: '460 / 588', width: '280px',
+        durationMs: 4460,
+        cues: [
+            'Paso largo y baja la cadera en vertical hasta que ambas rodillas queden a unos 90°, con la rodilla trasera a pocos centímetros del suelo sin apoyarla.',
+            'Rodilla delantera en línea con el pie, sobre el tobillo y sin meterse hacia dentro; talón delantero pegado y talón trasero elevado.',
+            'Torso erguido y abdomen firme: sube empujando con todo el pie delantero y apretando el glúteo, sin balancearte ni ayudarte con la pierna trasera.'
+        ],
+    },
+    pressMancuernas: {
+        title: 'Press con mancuernas',
+        asset: './technique-press-mancuernas.js', videoVar: 'TECHNIQUE_DBPRESS_VIDEO', posterVar: 'TECHNIQUE_DBPRESS_POSTER', ratio: '480 / 270',
+        durationMs: 3330,
+        cues: [
+            'Omóplatos juntos y pegados al banco, pies firmes en el suelo y culo sin despegar.',
+            'Baja las mancuernas controladas a los lados del pecho, con los codos a unos 45° del torso y los antebrazos verticales.',
+            'Empuja hacia arriba y ligeramente hacia dentro sin chocar las mancuernas arriba.'
+        ],
+    },
+    remoPolea: {
+        title: 'Remo en polea',
+        asset: './technique-remo-polea.js', videoVar: 'TECHNIQUE_CABLEROW_VIDEO', posterVar: 'TECHNIQUE_CABLEROW_POSTER', ratio: '480 / 374',
+        durationMs: 2420,
+        cues: [
+            'Sentado con los pies apoyados y las rodillas semiflexionadas: torso erguido y fijo, sin balancearte adelante y atrás.',
+            'Tira el agarre hacia el abdomen llevando los codos hacia atrás pegados al cuerpo y juntando las escápulas, sin encoger los hombros.',
+            'Vuelve controlado hasta extender los brazos dejando que las escápulas se separen, sin redondear la espalda baja.'
+        ],
+    },
+    planchaLateral: {
+        title: 'Plancha lateral',
+        asset: './technique-plancha-lateral.js', videoVar: 'TECHNIQUE_SIDEPLANK_VIDEO', posterVar: 'TECHNIQUE_SIDEPLANK_POSTER', ratio: '480 / 272',
+        durationMs: 4000,
+        cues: [
+            'Antebrazo en el suelo con el codo justo debajo del hombro y la mano libre en la cadera.',
+            'Cuerpo en línea recta de la cabeza a los talones, con la cadera alta: ni caída ni rotada hacia delante o atrás.',
+            'Aprieta los oblicuos y el glúteo y respira sin aguantar el aire; si la cadera cae, apoya la rodilla de abajo.'
+        ],
+    },
+    crunch: {
+        title: 'Crunch abdominal',
+        asset: './technique-crunch.js', videoVar: 'TECHNIQUE_CRUNCH_VIDEO', posterVar: 'TECHNIQUE_CRUNCH_POSTER', ratio: '480 / 266',
+        durationMs: 2460,
+        cues: [
+            'Boca arriba con las rodillas flexionadas y los pies apoyados: lleva las costillas hacia la pelvis despegando solo cabeza y omóplatos, con la zona lumbar pegada al suelo y sin sentarte del todo.',
+            'Brazos cruzados al pecho o manos junto a las sienes sin entrelazarlas: no tires del cuello, barbilla ligeramente recogida.',
+            'Pausa breve arriba apretando el abdomen, exhala al subir e inhala al bajar controlado sin dejar caer la espalda de golpe.'
+        ],
     }
 };
 function techniquePatternForExercise(name) {
@@ -717,6 +802,13 @@ function techniquePatternForExercise(name) {
     if (n === 'curl martillo') return 'martillo';
     if (n.includes('extension de cuadriceps')) return 'extensionCuadriceps';
     if (n.includes('peso muerto rumano')) return 'rumano';
+    if (n.includes('press frances')) return 'pressFrances';
+    if (n.includes('curl femoral')) return 'curlFemoral';
+    if (n.includes('zancada')) return 'zancadas';
+    if (n.includes('press con mancuernas')) return 'pressMancuernas';
+    if (n.includes('remo en polea')) return 'remoPolea';
+    if (n === 'plancha lateral') return 'planchaLateral';
+    if (n.includes('crunch')) return 'crunch';
     return null;
 }
 
