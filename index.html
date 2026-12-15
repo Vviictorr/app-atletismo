@@ -24,7 +24,7 @@
     <!-- Google Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
     
-    <link rel="stylesheet" href="styles.css?v=4.21">
+    <link rel="stylesheet" href="styles.css?v=4.22">
 
 </head>
 <body class="min-h-screen flex flex-col">
@@ -867,7 +867,7 @@
                 <!-- RONDA 4.20: muñeco plano de rangos por zona, frente/espalda con giro -->
                 <div class="mt-5">
                     <span class="text-[11px] uppercase font-bold tracking-wider text-zinc-400 block mb-1">Tu cuerpo por rangos</span>
-                    <p class="text-[11px] text-zinc-500 mb-3">Cada zona va en el color sólido del rango medio de tus ejercicios de esa parte del cuerpo. En gris, zonas sin datos todavía. Toca el botón circular para girar la figura.</p>
+                    <p class="text-[11px] text-zinc-500 mb-3">Cada subgrupo muscular va en el color sólido de su rango medio: cuádriceps, glúteos, femoral, gemelos, aductores, abductores y demás. En gris, subgrupos sin rango todavía. Toca el botón circular para girar la figura.</p>
                     <div id="gym-rank-body" class="rank-body-panel">
                         <span class="text-xs text-zinc-500">Cargando figura…</span>
                     </div>
@@ -875,7 +875,7 @@
 
                 <div class="mt-5">
                     <span class="text-[11px] uppercase font-bold tracking-wider text-zinc-400 block mb-3">Nivel por Grupo Muscular</span>
-                    <div id="gym-muscle-ranks-grid" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
+                    <div id="gym-muscle-ranks-grid" class="rank-groups"></div>
                 </div>
 
                 <div class="mt-6">
@@ -1366,7 +1366,7 @@
         // previo, asi que no se recarga.
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=4.21').then((reg) => {
+                navigator.serviceWorker.register('./sw.js?v=4.22').then((reg) => {
                     try { reg.update(); } catch (e) {}
                     if (reg) {
                         reg.addEventListener('updatefound', () => {
@@ -1392,6 +1392,6 @@
             });
         }
     </script>
-    <script type="module" src="app.js?v=4.21"></script>
+    <script type="module" src="app.js?v=4.22"></script>
 </body>
 </html>
