@@ -11,14 +11,14 @@
    Cache SOLO de los archivos locales de la app. Firebase, los CDN
    (Tailwind, Chart.js, Lucide, Google Fonts) y cualquier otra peticion
    pasan siempre por la red: nunca se cachea autenticacion ni datos. */
-const CACHE = 'athletics-pro-v4-18';
-const LOCAL_FILES = ['./index.html', './app.js', './styles.css', './manifest.json', './icon.svg'];
+const CACHE = 'athletics-pro-v4-19';
+const LOCAL_FILES = ['./index.html', './app.js?v=4.19', './styles.css?v=4.19', './manifest.json', './icon.svg'];
 // Carga diferida: no se precachea, pero una vez pedido queda en cache.
 const LAZY_FILES = ['./technique-squat.js', './technique-bench.js', './technique-remo.js', './technique-dominadas.js', './technique-press-militar.js', './technique-peso-muerto.js', './technique-bulgara.js', './technique-elevaciones-laterales.js', './technique-extension-triceps.js', './technique-hip-thrust.js', './technique-prensa-piernas.js', './technique-plancha.js', './technique-jalon-pecho.js', './technique-curl-biceps.js', './technique-fondos.js', './technique-face-pull.js', './technique-curl-martillo.js', './technique-extension-cuadriceps.js', './technique-peso-muerto-rumano.js', './technique-press-frances.js', './technique-curl-femoral.js', './technique-zancadas.js', './technique-press-mancuernas.js', './technique-remo-polea.js', './technique-plancha-lateral.js', './technique-crunch.js', './rank-body.js'];
 const REST_NOTIF_TAG = 'athletics-pro-rest';
 
 self.addEventListener('install', (event) => {
-    event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(LOCAL_FILES)).then(() => self.skipWaiting()));
+    event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(LOCAL_FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -33,7 +33,10 @@ self.addEventListener('activate', (event) => {
 // Sin red, la app sigue funcionando con la ultima version cacheada.
 async function networkFirst(request, cacheKey) {
     try {
-        const resp = await fetch(request);
+        // 4.19: no-store para saltar la cache HTTP de Pages (10 min):
+        // sin esto, network-first podia servir el app.js de la ronda
+        // anterior mezclado con el index nuevo.
+        const resp = await fetch(request, { cache: 'no-store' });
         if (resp && resp.ok) {
             const copy = resp.clone();
             caches.open(CACHE).then((cache) => cache.put(cacheKey, copy)).catch(() => {});
@@ -54,7 +57,7 @@ self.addEventListener('fetch', (event) => {
         return;
     }
     const isLocal = url.origin === self.location.origin &&
-        LOCAL_FILES.concat(LAZY_FILES).some((f) => url.pathname.endsWith(f.replace('./', '')));
+        LOCAL_FILES.concat(LAZY_FILES).some((f) => url.pathname.endsWith(f.replace('./', '').split('?')[0]));
     if (!isLocal) return; // Firebase / CDN / resto: red, sin cache.
     event.respondWith(networkFirst(event.request, event.request));
 });
