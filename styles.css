@@ -672,3 +672,27 @@ body.picker-abierto { overflow: hidden; }
     .gym-technique-fig { flex: 0 0 320px; }
     .gym-technique-text { flex: 1; }
 }
+
+/* RONDA 4.17: muñeco anatómico de rangos por zona (frente y espalda).
+   Escenario negro como en las animaciones de técnica; el tinte de
+   cada zona se recorta con la silueta de la figura (mask) y se
+   mezcla sobre la musculatura gris para que se siga viendo el
+   detalle anatómico. */
+.rank-body-panel { background: #000; border: 1px solid var(--line); border-radius: 16px; padding: 14px 10px 12px; }
+.rank-body-figs { display: flex; justify-content: center; gap: 8px; }
+.rank-body-fig { margin: 0; flex: 1 1 0; max-width: 240px; text-align: center; }
+.rank-body-fig figcaption { color: #d4d4d8; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; margin-top: 4px; }
+.rank-body-stage { position: relative; aspect-ratio: 500 / 1126; }
+.rank-body-stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+.rank-body-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; filter: blur(1.5px);
+    -webkit-mask-image: var(--rank-body-mask); mask-image: var(--rank-body-mask);
+    -webkit-mask-size: contain; mask-size: contain;
+    -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
+    -webkit-mask-position: center; mask-position: center; }
+.rank-body-zone { opacity: 0.45; }
+.rank-body-zone-empty { opacity: 0.18; }
+.rank-body-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 12px; }
+.rank-body-chip { display: inline-flex; align-items: center; gap: 5px; color: #e4e4e7; font-size: 11px; font-weight: 600; border: 1px solid #3f3f46; border-radius: 999px; padding: 3px 9px; background: rgba(255,255,255,0.04); }
+.rank-body-dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.25); }
+.rank-body-scale { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(255,255,255,0.1); }
+.rank-body-scale-item { display: inline-flex; align-items: center; gap: 4px; color: #a1a1aa; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
