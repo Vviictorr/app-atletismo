@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.22 · 15 dic 2026';
+const APP_VERSION = 'v4.23 · 15 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
 // y en silencio; Android puede agrupar o retrasar el repintado en
@@ -1674,6 +1674,10 @@ class AthleticsApp {
         const nav = JSON.stringify({
             tab: this._currentTab || 'dashboard',
             gymView: this._gymView || 'entrenar',
+            // RONDA 4.23: subgrupo de Rangos desplegado y grupos abiertos,
+            // para no perder el sitio al recargar (solo localStorage).
+            rankSubgroup: this._openRankSubgroup || null,
+            rankGroups: Array.isArray(this._openRankGroups) ? this._openRankGroups : null,
             savedAt: Date.now()
         });
         try { localStorage.setItem(this.navStateKey(), nav); } catch (e) {}
@@ -1743,6 +1747,7 @@ class AthleticsApp {
             try { savedNav = JSON.parse(rawNav || 'null'); } catch (e) { savedNav = null; }
             const hasDraft = this.hasGymDraftPreAuth();
             const nav = resolveStartupNav(savedNav, hasDraft);
+            if (savedNav) this.applyRankNavState(savedNav);
             this.applyNavStateLight(nav.tab, nav.gymView);
         } catch (e) {}
     }
@@ -1800,6 +1805,14 @@ class AthleticsApp {
         document.getElementById('rest-timer-bar')?.classList.remove('hidden');
         this.updateRestTimerUI();
     }
+    // RONDA 4.23: restaura el subgrupo/grupos de Rangos desplegados
+    // desde el estado de navegación guardado (validando nombres).
+    applyRankNavState(nav) {
+        if (!nav || typeof nav !== 'object') return;
+        this._openRankSubgroup = RANK_SUBGROUP_LIST.includes(nav.rankSubgroup) ? nav.rankSubgroup : null;
+        this._openRankGroups = Array.isArray(nav.rankGroups)
+            ? nav.rankGroups.filter(z => RANK_BODY_ZONES.includes(z)) : null;
+    }
     // RONDA 4.4: arranque tras iniciar sesión. Con borrador válido, el
     // entreno se restaura AUTOMÁTICAMENTE (Gimnasio > Entrenar); sin él,
     // se vuelve a la pestaña (y sub-vista) donde estaba; sin nada
@@ -1823,6 +1836,7 @@ class AthleticsApp {
         this.restoreRestTimer();
         const nav = this.readNavState();
         if (!nav) return;
+        this.applyRankNavState(nav);
         // Se fija la sub-vista ANTES de cambiar de pestaña: switchTab()
         // persiste el estado al entrar, y si _gymView aún fuera
         // 'entrenar' guardaría la sub-vista vieja antes de corregirla.
@@ -2423,6 +2437,9 @@ class AthleticsApp {
         // RONDA 4.22: indices por subgrupo muscular.
         const subgroupIndices = {};
         RANK_SUBGROUP_LIST.forEach(s => { subgroupIndices[s] = []; });
+        // RONDA 4.23: info por ejercicio para listar, al tocar un
+        // subgrupo, todos los ejercicios que trabajan esa zona.
+        const exerciseRankInfo = {};
 
         exGrid.innerHTML = this.data.ejerciciosCatalogo.map(ej => {
             const best1RM = this.getBest1RMForExercise(ej);
@@ -2450,9 +2467,12 @@ class AthleticsApp {
                     ? `Sig: ${RANK_TIERS[rank.index + 1].name} (${rank.nextTargetKg} kg)`
                     : '🏅 ¡Rango Olímpico Máximo!');
 
+            exerciseRankInfo[ej] = { rank, best1RM, sub: subgroupForExercise(ej) };
             // RONDA 4.17: técnica también desde Rangos, mismo panel y
             // mismo asset diferido que en Entrenar (sin duplicar).
             const hasTechnique = !!techniquePatternForExercise(ej);
+            // RONDA 4.23: qué zona trabaja cada ejercicio, en su tarjeta.
+            const zoneLabel = exerciseRankInfo[ej].sub || 'Full Body';
             return `
                 <div class="rank-ex-card bg-[#0e0e12] p-3.5 rounded-xl border transition hover:border-zinc-600 ${cardOlympicClass}" style="border-color: ${rank.border}" data-exercise="${ej}">
                     <div class="flex items-start justify-between gap-2 mb-2">
@@ -2461,6 +2481,7 @@ class AthleticsApp {
                             ${rank.name}
                         </span>
                     </div>
+                    <div class="rank-ex-zone">Trabaja: <strong>${zoneLabel}</strong></div>
                     ${hasTechnique ? `<button type="button" onclick="app.toggleTechnique(this.closest('.rank-ex-card'))" class="gym-technique-btn px-2.5 py-1 text-[11px] font-black rounded-lg border transition mb-2" aria-expanded="false"><i data-lucide="play" class="w-3.5 h-3.5"></i> Técnica</button>
                     <div class="gym-technique hidden mb-2" aria-live="polite"></div>` : ''}
                     <div class="flex items-baseline justify-between text-[11px] mb-1.5">
@@ -2499,23 +2520,60 @@ class AthleticsApp {
             this._rankZoneTier[zone] = subMeans.length
                 ? RANK_TIERS[Math.round(subMeans.reduce((a, b) => a + b, 0) / subMeans.length)] : null;
         });
+        // RONDA 4.23: al tocar un subgrupo se despliegan TODOS los
+        // ejercicios que trabajan esa zona (mapeo ejercicio->subgrupo),
+        // con su rango o SIN RANGO y su Técnica donde exista. El
+        // subgrupo abierto se persiste para no perder el sitio.
+        const openSub = RANK_SUBGROUP_LIST.includes(this._openRankSubgroup) ? this._openRankSubgroup : null;
+        const subExerciseRows = (s) => {
+            const list = this.data.ejerciciosCatalogo
+                .filter(ej => exerciseRankInfo[ej] && exerciseRankInfo[ej].sub === s)
+                .sort((a, b) => (exerciseRankInfo[b].rank.index - exerciseRankInfo[a].rank.index)
+                    || a.localeCompare(b, 'es'));
+            if (!list.length) return '<div class="rank-sub-empty">Sin ejercicios para esta zona en el catálogo.</div>';
+            return list.map(ej => {
+                const { rank, best1RM } = exerciseRankInfo[ej];
+                const hasTech = !!techniquePatternForExercise(ej);
+                return `<div class="rank-sub-exercise" data-exercise="${ej}">
+                    <div class="rank-sub-ex-head">
+                        <span class="rank-sub-ex-name">${ej}</span>
+                        <span class="rank-sub-ex-pill" style="background:${rank.bg};color:${rank.color};border:1px solid ${rank.border}">${rank.index >= 0 ? rank.name.toUpperCase() : 'SIN RANGO'}</span>
+                    </div>
+                    <div class="rank-sub-ex-meta">Trabaja: <strong>${s}</strong>${best1RM > 0 ? ` · 1RM: <strong>${best1RM} kg</strong> · ${rank.ratio}× PC` : ' · Sin marca todavía'}</div>
+                    ${hasTech ? `<button type="button" onclick="app.toggleTechnique(this.closest('.rank-sub-exercise'))" class="gym-technique-btn px-2.5 py-1 text-[11px] font-black rounded-lg border transition mt-1.5" aria-expanded="false"><i data-lucide="play" class="w-3.5 h-3.5"></i> Técnica</button>
+                    <div class="gym-technique hidden mt-1.5" aria-live="polite"></div>` : ''}
+                </div>`;
+            }).join('');
+        };
         muscleGrid.innerHTML = RANK_SUBGROUPS.map(({ zone, subs }, gi) => {
             const zTier = this._rankZoneTier[zone];
             const withRank = subs.filter(s => this._rankSubgroupTier[s]).length;
-            const open = gi === 0; // Piernas desplegado, como en la captura
+            // Grupo abierto: el guardado, o Piernas por defecto; si hay
+            // un subgrupo abierto, su grupo va abierto siempre.
+            const open = Array.isArray(this._openRankGroups)
+                ? (this._openRankGroups.includes(zone) || subs.includes(openSub))
+                : (gi === 0 || subs.includes(openSub));
             const subCards = subs.map(s => {
                 const tier = this._rankSubgroupTier[s];
                 const col = solidOf(tier);
-                return `<div class="rank-sub-card" style="border-color:${tier ? tier.border : '#2c2c31'};background:linear-gradient(135deg, ${tier ? tier.bg : 'rgba(39,39,42,0.35)'}, rgba(0,0,0,0.25))">
-                    <span class="rank-sub-thumb"><canvas class="rank-thumb-canvas" data-thumb="${s}"></canvas></span>
-                    <span class="rank-sub-text">
-                        <span class="rank-sub-name">${s}</span>
-                        <span class="rank-sub-rank" style="color:${tier ? col : '#8b8b93'}">${tier ? tier.name.toUpperCase() : 'SIN RANGO'}</span>
-                    </span>
-                    ${tier ? rankGemSVG(col) : ''}
+                const subOpen = openSub === s;
+                const exCount = this.data.ejerciciosCatalogo
+                    .filter(ej => exerciseRankInfo[ej] && exerciseRankInfo[ej].sub === s).length;
+                return `<div class="rank-sub-card" data-subgroup="${s}" style="border-color:${tier ? tier.border : '#2c2c31'};background:linear-gradient(135deg, ${tier ? tier.bg : 'rgba(39,39,42,0.35)'}, rgba(0,0,0,0.25))">
+                    <button type="button" class="rank-sub-head" onclick="app.toggleRankSubgroup(this)" aria-expanded="${subOpen}" aria-label="Ver ejercicios de ${s}">
+                        <span class="rank-sub-thumb"><canvas class="rank-thumb-canvas" data-thumb="${s}"></canvas></span>
+                        <span class="rank-sub-text">
+                            <span class="rank-sub-name">${s}</span>
+                            <span class="rank-sub-rank" style="color:${tier ? col : '#8b8b93'}">${tier ? tier.name.toUpperCase() : 'SIN RANGO'}</span>
+                            <span class="rank-sub-hint">${exCount} ejercicio${exCount === 1 ? '' : 's'} · toca para ${subOpen ? 'cerrar' : 'verlos'}</span>
+                        </span>
+                        ${tier ? rankGemSVG(col) : ''}
+                        <i data-lucide="chevron-${subOpen ? 'up' : 'down'}" class="w-5 h-5 rank-sub-chevron"></i>
+                    </button>
+                    <div class="rank-sub-exercises ${subOpen ? '' : 'hidden'}">${subOpen ? subExerciseRows(s) : ''}</div>
                 </div>`;
             }).join('');
-            return `<div class="rank-group-card" style="border-color:${zTier ? zTier.border : '#2c2c31'};background:linear-gradient(135deg, ${zTier ? zTier.bg : 'rgba(39,39,42,0.35)'}, rgba(0,0,0,0.25))">
+            return `<div class="rank-group-card" data-zone="${zone}" style="border-color:${zTier ? zTier.border : '#2c2c31'};background:linear-gradient(135deg, ${zTier ? zTier.bg : 'rgba(39,39,42,0.35)'}, rgba(0,0,0,0.25))">
                 <button type="button" class="rank-group-head" onclick="app.toggleRankGroup(this)" aria-expanded="${open}">
                     <span class="rank-group-thumb"><canvas class="rank-thumb-canvas" data-thumb="${zone}"></canvas></span>
                     <span class="rank-sub-text">
@@ -2527,6 +2585,10 @@ class AthleticsApp {
                 <div class="rank-group-body ${open ? '' : 'hidden'}">${subCards}</div>
             </div>`;
         }).join('');
+        // RONDA 4.23: paneles de técnica de la lista del subgrupo abierto
+        // (el vídeo no se carga hasta abrir cada panel).
+        muscleGrid.querySelectorAll('.rank-sub-exercise').forEach(row => this.renderTechnique(row));
+        safeCreateIcons();
         // Miniaturas: recorte de la figura con solo su zona en color.
         muscleGrid.querySelectorAll('.rank-thumb-canvas').forEach(c => {
             const name = c.dataset.thumb;
@@ -2629,6 +2691,7 @@ class AthleticsApp {
     }
 
     // RONDA 4.22: despliega/pliega la tarjeta de un grupo muscular.
+    // RONDA 4.23: el estado se persiste para no perder el sitio.
     toggleRankGroup(btn) {
         const card = btn.closest('.rank-group-card');
         if (!card) return;
@@ -2642,6 +2705,39 @@ class AthleticsApp {
             icon.className = 'w-6 h-6 rank-group-chevron';
             chev.replaceWith(icon);
             safeCreateIcons();
+        }
+        const openZones = [...document.querySelectorAll('.rank-group-card')]
+            .filter(c => !c.querySelector('.rank-group-body')?.classList.contains('hidden'))
+            .map(c => c.dataset.zone).filter(Boolean);
+        this._openRankGroups = openZones;
+        // Si se pliega el grupo del subgrupo abierto, este se cierra.
+        if (nowHidden && this._openRankSubgroup
+            && card.querySelector(`.rank-sub-card[data-subgroup="${this._openRankSubgroup}"]`)) {
+            this._openRankSubgroup = null;
+        }
+        this.persistNavState();
+    }
+
+    // RONDA 4.23: al tocar un subgrupo se despliega la lista de todos
+    // los ejercicios que trabajan esa zona; tocarlo otra vez la cierra.
+    // Solo un subgrupo abierto a la vez. Se repinta Rangos con el nuevo
+    // estado (persistido) y se deja la tarjeta a la vista.
+    toggleRankSubgroup(btn) {
+        const card = btn.closest('.rank-sub-card');
+        const sub = card?.dataset.subgroup;
+        if (!sub) return;
+        this._openRankSubgroup = this._openRankSubgroup === sub ? null : sub;
+        if (this._openRankSubgroup) {
+            const zone = RANK_SUBGROUPS.find(g => g.subs.includes(sub))?.zone;
+            const openZones = new Set(Array.isArray(this._openRankGroups) ? this._openRankGroups : ['Piernas']);
+            if (zone) openZones.add(zone);
+            this._openRankGroups = [...openZones];
+        }
+        this.persistNavState();
+        this.renderOlympicRanks();
+        if (this._openRankSubgroup) {
+            document.querySelector(`.rank-sub-card[data-subgroup="${sub}"]`)
+                ?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
         }
     }
 
