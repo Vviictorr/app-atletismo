@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.16 · 15 dic 2026';
+const APP_VERSION = 'v4.17 · 15 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
 // y en silencio; Android puede agrupar o retrasar el repintado en
@@ -826,6 +826,50 @@ function loadTechniqueAsset(pat) {
         });
     }
     return _techniqueAssetPromises[pat.asset];
+}
+
+// ==========================================
+// RONDA 4.17: muñeco anatómico de rangos por zona (subpestaña Rangos).
+// La misma figura oscura estilo Symmetry de las animaciones de
+// técnica, estática de frente y de espaldas, con cada parte del
+// cuerpo teñida del color del rango medio de esa zona (media de los
+// índices de rango de los ejercicios del grupo, igual que las
+// tarjetas de grupo; zona sin ejercicios con rango = gris neutro).
+// Solo lectura de los datos ya guardados: no toca Firebase.
+// Las imágenes van en rank-body.js (texto, data URI con alfa) y se
+// cargan solo al pintar Rangos, como los assets de técnica.
+// Las regiones son polígonos en % sobre la figura recortada; el
+// tinte se recorta con la silueta (mask) para no salirse del cuerpo.
+// ==========================================
+const RANK_BODY_ZONES = ['Pecho', 'Espalda', 'Hombros', 'Brazos', 'Piernas', 'Core'];
+const RANK_BODY_REGIONS = {
+    frente: {
+        Pecho: ['29,17.5 71,17.5 73,24 62,27 38,27 27,24'],
+        Hombros: ['14,18 24,15 31,17 29,24 19,25 13,22', '86,18 76,15 69,17 71,24 81,25 87,22'],
+        Brazos: ['18,24 24,25 22,38 18,47 11,47 10,35', '82,24 76,25 78,38 82,47 89,47 90,35'],
+        Core: ['35,26 65,26 64,41 36,41'],
+        Piernas: ['26,56.8 48,56.8 47,72 43,93 33,93 28,72', '74,56.8 52,56.8 53,72 57,93 67,93 72,72']
+    },
+    espalda: {
+        Espalda: ['30,13 70,13 74,24 66,41 34,41 26,24'],
+        Hombros: ['14,18 24,15 31,17 29,24 19,25 13,22', '86,18 76,15 69,17 71,24 81,25 87,22'],
+        Brazos: ['18,24 24,25 22,38 18,47 11,47 10,35', '82,24 76,25 78,38 82,47 89,47 90,35'],
+        Piernas: ['26,56.8 48,56.8 47,72 43,93 33,93 28,72', '74,56.8 52,56.8 53,72 57,93 67,93 72,72']
+    }
+};
+let _rankBodyPromise = null;
+function loadRankBodyAsset() {
+    if (window.RANK_BODY_FRONT && window.RANK_BODY_BACK) return Promise.resolve();
+    if (!_rankBodyPromise) {
+        _rankBodyPromise = new Promise((resolve, reject) => {
+            const sc = document.createElement('script');
+            sc.src = './rank-body.js';
+            sc.onload = () => resolve();
+            sc.onerror = () => { _rankBodyPromise = null; reject(new Error('rank body asset')); };
+            document.head.appendChild(sc);
+        });
+    }
+    return _rankBodyPromise;
 }
 
 // ==========================================
@@ -2216,6 +2260,11 @@ class AthleticsApp {
             'Tirón / Potencia': []
         };
         const rankedIndices = [];
+        // RONDA 4.17: índices de rango por zona del cuerpo (grupos de
+        // EXERCISE_GROUPS + grupo personalizado si lo hay) para teñir
+        // el muñeco de Rangos. Full Body no tiñe una zona concreta.
+        const zoneIndices = {};
+        RANK_BODY_ZONES.forEach(z => { zoneIndices[z] = []; });
 
         exGrid.innerHTML = this.data.ejerciciosCatalogo.map(ej => {
             const best1RM = this.getBest1RMForExercise(ej);
@@ -2223,6 +2272,8 @@ class AthleticsApp {
             if (rank.index >= 0) {
                 rankedIndices.push(rank.index);
                 if (muscleBuckets[rank.group]) muscleBuckets[rank.group].push(rank.index);
+                const zone = EXERCISE_GROUP_MAP[ej] || this._customGroups?.[ej];
+                if (zoneIndices[zone]) zoneIndices[zone].push(rank.index);
             }
 
             // RONDA 4.1 (P0-4): el rango Olimpico es estatico (borde
@@ -2239,14 +2290,19 @@ class AthleticsApp {
                     ? `Sig: ${RANK_TIERS[rank.index + 1].name} (${rank.nextTargetKg} kg)`
                     : '🏅 ¡Rango Olímpico Máximo!');
 
+            // RONDA 4.17: técnica también desde Rangos, mismo panel y
+            // mismo asset diferido que en Entrenar (sin duplicar).
+            const hasTechnique = !!techniquePatternForExercise(ej);
             return `
-                <div class="bg-[#0e0e12] p-3.5 rounded-xl border transition hover:border-zinc-600 ${cardOlympicClass}" style="border-color: ${rank.border}">
+                <div class="rank-ex-card bg-[#0e0e12] p-3.5 rounded-xl border transition hover:border-zinc-600 ${cardOlympicClass}" style="border-color: ${rank.border}" data-exercise="${ej}">
                     <div class="flex items-start justify-between gap-2 mb-2">
                         <span class="text-xs font-bold text-white truncate" title="${ej}">${ej}</span>
                         <span class="text-[10px] font-black px-2 py-0.5 rounded uppercase whitespace-nowrap ${pillOlympicClass}" style="background: ${rank.bg}; color: ${rank.color}; border: 1px solid ${rank.border}">
                             ${rank.name}
                         </span>
                     </div>
+                    ${hasTechnique ? `<button type="button" onclick="app.toggleTechnique(this.closest('.rank-ex-card'))" class="gym-technique-btn px-2.5 py-1 text-[11px] font-black rounded-lg border transition mb-2" aria-expanded="false"><i data-lucide="play" class="w-3.5 h-3.5"></i> Técnica</button>
+                    <div class="gym-technique hidden mb-2" aria-live="polite"></div>` : ''}
                     <div class="flex items-baseline justify-between text-[11px] mb-1.5">
                         <span class="text-zinc-400">1RM: <strong class="text-white">${best1RM > 0 ? best1RM + ' kg' : '--'}</strong></span>
                         <span class="text-zinc-500 font-semibold">${best1RM > 0 ? rank.ratio + '× PC' : ''}</span>
@@ -2258,6 +2314,10 @@ class AthleticsApp {
                 </div>
             `;
         }).join('');
+        // RONDA 4.17: prepara los paneles de técnica de Rangos (el
+        // vídeo no se carga hasta abrir cada panel).
+        exGrid.querySelectorAll('.rank-ex-card').forEach(card => this.renderTechnique(card));
+        safeCreateIcons();
 
         muscleGrid.innerHTML = Object.entries(muscleBuckets).map(([groupName, indices]) => {
             const avgIdx = indices.length > 0 ? Math.round(indices.reduce((a, b) => a + b, 0) / indices.length) : -1;
@@ -2276,6 +2336,9 @@ class AthleticsApp {
                 </div>
             `;
         }).join('');
+
+        // RONDA 4.17: muñeco frontal/trasero teñido por zona.
+        this.renderRankBody(zoneIndices);
 
         const globalBadge = document.getElementById('gym-global-rank-badge');
         const globalTitle = document.getElementById('gym-global-rank-title');
@@ -2313,6 +2376,61 @@ class AthleticsApp {
             }
             globalSub.textContent = `Promedio de tus ${topSlice.length} mejores ejercicios · Peso corporal: ${bw} kg`;
         }
+    }
+
+    // RONDA 4.17: figura anatómica estática (frente y espalda) con
+    // cada zona teñida del color de su rango medio. zoneIndices:
+    // {zona: [índices de rango de sus ejercicios]}. Sin datos: gris.
+    async renderRankBody(zoneIndices) {
+        const panel = document.getElementById('gym-rank-body');
+        if (!panel) return;
+        const zoneTier = {};
+        RANK_BODY_ZONES.forEach(z => {
+            const idx = zoneIndices?.[z] || [];
+            zoneTier[z] = idx.length
+                ? RANK_TIERS[Math.round(idx.reduce((a, b) => a + b, 0) / idx.length)]
+                : null;
+        });
+        const tint = (tier) => !tier ? '#8a8f98' : (tier.isOlympic ? '#d9a521' : tier.color);
+        const figureHTML = (view, img, label) => {
+            const polys = Object.entries(RANK_BODY_REGIONS[view]).map(([zone, shapes]) =>
+                shapes.map(points =>
+                    `<polygon points="${points}" fill="${tint(zoneTier[zone])}" class="rank-body-zone${zoneTier[zone] ? '' : ' rank-body-zone-empty'}"><title>${zone}: ${zoneTier[zone] ? zoneTier[zone].name : 'Sin datos'}</title></polygon>`
+                ).join('')
+            ).join('');
+            return `
+            <figure class="rank-body-fig">
+                <div class="rank-body-stage" style="--rank-body-mask:url(${img})">
+                    <img src="${img}" alt="Figura anatómica de ${label} con las zonas coloreadas según tu rango" draggable="false">
+                    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${polys}</svg>
+                </div>
+                <figcaption>${label}</figcaption>
+            </figure>`;
+        };
+        try {
+            await loadRankBodyAsset();
+        } catch (e) {
+            panel.innerHTML = '<span class="text-xs text-zinc-500">No se pudo cargar la figura.</span>';
+            return;
+        }
+        const chips = RANK_BODY_ZONES.map(z => {
+            const tier = zoneTier[z];
+            return `<span class="rank-body-chip" style="border-color:${tier ? tier.border : '#3f3f46'}">
+                <span class="rank-body-dot" style="background:${tint(tier)}"></span>
+                ${z} · <strong style="color:${tier ? tint(tier) : '#a1a1aa'}">${tier ? tier.name : 'Sin datos'}</strong>
+            </span>`;
+        }).join('');
+        const scaleTiers = [...new Map(RANK_TIERS.map(t => [t.tier, t])).values()];
+        const scale = scaleTiers.map(t =>
+            `<span class="rank-body-scale-item"><span class="rank-body-dot" style="background:${tint(t)}"></span>${t.tier}</span>`
+        ).join('');
+        panel.innerHTML = `
+            <div class="rank-body-figs">
+                ${figureHTML('frente', window.RANK_BODY_FRONT, 'Frente')}
+                ${figureHTML('espalda', window.RANK_BODY_BACK, 'Espalda')}
+            </div>
+            <div class="rank-body-chips">${chips}</div>
+            <div class="rank-body-scale">${scale}</div>`;
     }
 
     // ==========================================
@@ -3148,7 +3266,9 @@ class AthleticsApp {
         const btn = card.querySelector('.gym-technique-btn');
         const panel = card.querySelector('.gym-technique');
         if (!btn || !panel) return;
-        const name = card.querySelector('.gym-ej-nombre')?.value || '';
+        // En Entrenar el nombre sale del selector; en Rangos (4.17)
+        // la tarjeta lo lleva en data-exercise.
+        const name = card.querySelector('.gym-ej-nombre')?.value || card.dataset.exercise || '';
         const key = techniquePatternForExercise(name);
         if (!key) { btn.classList.add('hidden'); panel.classList.add('hidden'); panel.innerHTML=''; return; }
         const pat = TECHNIQUE_PATTERNS[key];
