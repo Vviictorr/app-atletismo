@@ -989,3 +989,24 @@ notificación simulada «Descanso: 01:30 restantes» y aviso final) y 6/6 PR
 PR una vez por marca). Marca «Athletics Pro v4.12 · 14 dic 2026», caché
 `athletics-pro-v4-12`. **SIN SUBIR: ronda abierta, Víctor añadirá más cosas.**
 Datos Firebase intactos.
+
+## Ronda 4.13 local (14 dic 2026) — prototipo técnica + notificación 1 s
+
+Sin subir. Marca «Athletics Pro v4.13 · 14 dic 2026», caché
+`athletics-pro-v4-13`, datos Firebase intactos.
+
+- **Técnica animada (prototipo):** botón «Técnica» en la tarjeta del
+  ejercicio que despliega un muñeco pictograma SVG animado en bucle
+  con 2-3 claves. Sistema por patrones reutilizables
+  (`TECHNIQUE_PATTERNS`: fotogramas de articulaciones + claves; el
+  render interpola). Solo sentadilla en el prototipo (Profunda,
+  Frontal, Goblet y afines; Búlgara no, es patrón zancada).
+  Respeta `prefers-reduced-motion` (pose baja estática).
+- **Notificación de descanso cada 1 s** (antes 5 s): mismo tag,
+  actualizaciones intermedias silenciosas sin renotificar, aviso
+  final con vibración. Android puede agrupar/retrasar el repintado
+  en segundo plano; la cuenta exacta sigue en la barra de la app.
+- Pruebas Chromium real móvil oscuro 390px: 4/4 (botón solo en
+  sentadilla, notificación 01:30→01:29→01:28 mismo tag silenciosa y
+  final renotificando, panel sin desborde, sin errores de consola).
+  Capturas y GIF en `~/workspace/atletismo-pruebas/v413-*`.
