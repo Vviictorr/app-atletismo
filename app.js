@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.26 · 16 dic 2026';
+const APP_VERSION = 'v4.27 · 16 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
 // y en silencio; Android puede agrupar o retrasar el repintado en
@@ -784,6 +784,16 @@ const TECHNIQUE_PATTERNS = {
             'Brazos cruzados al pecho o manos junto a las sienes sin entrelazarlas: no tires del cuello, barbilla ligeramente recogida.',
             'Pausa breve arriba apretando el abdomen, exhala al subir e inhala al bajar controlado sin dejar caer la espalda de golpe.'
         ],
+    },
+    abductores: {
+        title: 'Abductores en máquina',
+        asset: './technique-abductores.js', videoVar: 'TECHNIQUE_ABDUCTOR_VIDEO', posterVar: 'TECHNIQUE_ABDUCTOR_POSTER', ratio: '360 / 640', width: '240px',
+        durationMs: 5210,
+        cues: [
+            'Espalda apoyada en el respaldo, pies firmes en los reposapiés y almohadillas pegadas a la cara externa de las rodillas; agárrate a los laterales.',
+            'Abre las piernas desde la cadera empujando las almohadillas hacia fuera, con el torso quieto y sin balancearte ni ayudarte con las manos.',
+            'Pausa breve en la apertura máxima apretando el lateral del glúteo y vuelve controlado, sin dejar que las placas caigan de golpe ni juntar las rodillas del todo entre repeticiones.'
+        ],
     }
 };
 function techniquePatternForExercise(name) {
@@ -814,6 +824,7 @@ function techniquePatternForExercise(name) {
     if (n.includes('remo en polea')) return 'remoPolea';
     if (n === 'plancha lateral') return 'planchaLateral';
     if (n.includes('crunch')) return 'crunch';
+    if (n.includes('abductores')) return 'abductores';
     return null;
 }
 
