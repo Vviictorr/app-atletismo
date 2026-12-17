@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.27 · 16 dic 2026';
+const APP_VERSION = 'v4.28 · 17 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
 // y en silencio; Android puede agrupar o retrasar el repintado en
@@ -794,6 +794,36 @@ const TECHNIQUE_PATTERNS = {
             'Abre las piernas desde la cadera empujando las almohadillas hacia fuera, con el torso quieto y sin balancearte ni ayudarte con las manos.',
             'Pausa breve en la apertura máxima apretando el lateral del glúteo y vuelve controlado, sin dejar que las placas caigan de golpe ni juntar las rodillas del todo entre repeticiones.'
         ],
+    },
+    aductores: {
+        title: 'Aductores en máquina',
+        asset: './technique-aductores.js', videoVar: 'TECHNIQUE_ADDUCTOR_VIDEO', posterVar: 'TECHNIQUE_ADDUCTOR_POSTER', ratio: '360 / 640', width: '240px',
+        durationMs: 5000,
+        cues: [
+            'Espalda apoyada en el respaldo, pies firmes en los reposapiés y almohadillas pegadas a la cara interna de las rodillas; agárrate a los laterales.',
+            'Junta las piernas desde la cadera empujando las almohadillas hacia el centro, con el torso quieto y sin balancearte ni ayudarte con las manos.',
+            'Pausa breve con las rodillas casi tocándose apretando la cara interna del muslo y vuelve controlado, sin dejar que las placas caigan de golpe.'
+        ],
+    },
+    powerClean: {
+        title: 'Power Clean',
+        asset: './technique-powerclean.js', videoVar: 'TECHNIQUE_POWERCLEAN_VIDEO', posterVar: 'TECHNIQUE_POWERCLEAN_POSTER', ratio: '360 / 640', width: '240px',
+        durationMs: 4000,
+        cues: [
+            'Barra sobre el mediopié, agarre algo más ancho que los hombros, espalda neutra y pecho arriba; empuja el suelo con las piernas manteniendo la barra pegada a las espinillas y los brazos rectos.',
+            'Al pasar las rodillas extiende cadera, rodillas y tobillos de golpe, como un salto, encogiendo los hombros; la barra sube pegada al cuerpo, sin tirar de brazos.',
+            'Métete bajo la barra y recíbela sobre los hombros en media sentadilla, codos altos y apuntando al frente; ponte de pie del todo y baja la barra controlado hasta el suelo.'
+        ],
+    },
+    gemelos: {
+        title: 'Elevación de gemelos',
+        asset: './technique-gemelos.js', videoVar: 'TECHNIQUE_CALF_VIDEO', posterVar: 'TECHNIQUE_CALF_POSTER', ratio: '360 / 640', width: '240px',
+        durationMs: 4000,
+        cues: [
+            'Parte delantera del pie en el borde del escalón y talones libres; baja los talones por debajo del escalón hasta notar el estiramiento, con las rodillas casi rectas.',
+            'Sube hasta puntillas empujando con la parte delantera del pie, sin doblar las rodillas ni balancear el torso; apóyate solo para equilibrarte.',
+            'Pausa breve arriba apretando el gemelo y baja controlado hasta el estiramiento completo, sin rebotar en la parte baja.'
+        ],
     }
 };
 function techniquePatternForExercise(name) {
@@ -825,6 +855,9 @@ function techniquePatternForExercise(name) {
     if (n === 'plancha lateral') return 'planchaLateral';
     if (n.includes('crunch')) return 'crunch';
     if (n.includes('abductores')) return 'abductores';
+    if (n.includes('aductores')) return 'aductores';
+    if (n.includes('power clean')) return 'powerClean';
+    if (n.includes('elevacion de gemelos')) return 'gemelos';
     return null;
 }
 
