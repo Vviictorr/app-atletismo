@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.29 · 18 dic 2026';
+const APP_VERSION = 'v4.30 · 18 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
 // y en silencio; Android puede agrupar o retrasar el repintado en
@@ -1125,7 +1125,7 @@ function buildEspContenido({ calentamiento = '', principal = '', vuelta = '' } =
 // ==========================================
 const ESP_VIEWS = ['guia', 'registrar', 'historial'];
 const GUIA_DISCIPLINAS = [
-    { id: 'jabalina', nombre: "Lanzamiento de jabalina", nombreCorto: "Jabalina", icono: 'target', resumen: "Agarre, carrera, cruces, posición, bloqueo, suelta y recuperación", nFases: 7, disciplinaRegistro: 'Jabalina', asset: './guia-jabalina.js', varName: 'GUIA_JABALINA', principal: true },
+    { id: 'jabalina', nombre: "Lanzamiento de jabalina", nombreCorto: "Jabalina", icono: 'target', resumen: "Agarre, carrera, cruces, posición, bloqueo, suelta y recuperación", nFases: 7, disciplinaRegistro: 'Jabalina', asset: './guia-jabalina.js', varName: 'GUIA_JABALINA' },
     { id: 'velocidad', nombre: "Velocidad (100 / 200 / 400 m)", nombreCorto: "Velocidad", icono: 'zap', resumen: "Salida, aceleración, velocidad máxima, curva y llegada", nFases: 6, disciplinaRegistro: 'Velocidad', asset: './guia-velocidad.js', varName: 'GUIA_VELOCIDAD' },
     { id: 'vallas', nombre: "Vallas (100/110 y 400 m)", nombreCorto: "Vallas", icono: 'flag', resumen: "Aproximación, batida, pierna de ataque y de paso, ritmo entre vallas", nFases: 7, disciplinaRegistro: 'Velocidad', asset: './guia-vallas.js', varName: 'GUIA_VALLAS' },
     { id: 'medio-fondo', nombre: "Medio fondo y fondo", nombreCorto: "Medio fondo / fondo", icono: 'timer', resumen: "Salida, ritmo, técnica económica, táctica y cierre", nFases: 6, disciplinaRegistro: 'Fondo', asset: './guia-medio-fondo.js', varName: 'GUIA_MEDIO_FONDO' },
@@ -4663,9 +4663,23 @@ class AthleticsApp {
         }
         return d;
     }
+    // 4.30: ninguna disciplina es «la tuya» hasta que el usuario
+    // la elige. Sin eleccion explicita en guiaPerfil{} no hay
+    // principal (antes jabalina salia fija para todas las cuentas).
     guiaDisciplinaPrincipalMeta() {
         const id = this.data.guiaPerfil && this.data.guiaPerfil.disciplinaPrincipal;
-        return guiaDisciplinaMeta(id) || GUIA_DISCIPLINAS.find(d => d.principal) || GUIA_DISCIPLINAS[0];
+        return guiaDisciplinaMeta(id);
+    }
+    async elegirDisciplinaGuia(id) {
+        const meta = guiaDisciplinaMeta(id);
+        if (!meta) return;
+        if (!this.data.guiaPerfil || typeof this.data.guiaPerfil !== 'object') this.data.guiaPerfil = {};
+        this.data.guiaPerfil.disciplinaPrincipal = id;
+        await this.saveToCloud();
+        this.showToast(`«${meta.nombreCorto}» es ahora tu disciplina`, 'success');
+        this.renderGuia();
+        // En la lista, subir para que se vea el hero recien creado.
+        if (!this._guiaDisciplina) this.guiaScrollTop();
     }
     guiaScrollTop() {
         // El segmentado es sticky: scrollIntoView sobre el no mueve
@@ -4707,6 +4721,7 @@ class AthleticsApp {
     // a la lista de fases de la disciplina principal.
     guiaContinuar() {
         const meta = this.guiaDisciplinaPrincipalMeta();
+        if (!meta) return;
         const perfil = this.guiaPerfilDisc(meta.id, false);
         this._guiaDisciplina = meta.id;
         this._guiaFase = perfil.faseEnTrabajo || null;
@@ -4889,27 +4904,41 @@ class AthleticsApp {
     }
     guiaDisciplinasHTML() {
         const principal = this.guiaDisciplinaPrincipalMeta();
-        const perfilP = this.guiaPerfilDisc(principal.id, false);
-        const heroFase = perfilP.faseEnTrabajoNombre || null;
-        const otras = GUIA_DISCIPLINAS.filter(d => d.id !== principal.id);
         const card = d => {
             const perfil = this.guiaPerfilDisc(d.id, false);
             return `
-            <button type="button" class="guia-disc-card" onclick="app.openGuiaDisciplina('${d.id}')">
-                <span class="guia-disc-icon"><i data-lucide="${d.icono}" class="w-5 h-5"></i></span>
-                <span class="guia-grow">
-                    <span class="guia-disc-nombre">${escapeHtml(d.nombreCorto)} <span class="guia-nfases">${d.nFases} fases</span></span>
-                    <span class="guia-desc">${escapeHtml(d.resumen)}</span>
-                    ${perfil.faseEnTrabajo ? `<span class="guia-pill-soft">EN TRABAJO · ${escapeHtml(perfil.faseEnTrabajoNombre || perfil.faseEnTrabajo)}</span>` : ''}
-                </span>
-                <i data-lucide="chevron-right" class="w-5 h-5 guia-chev"></i>
-            </button>`;
+            <div class="guia-disc-card">
+                <button type="button" class="guia-disc-main" onclick="app.openGuiaDisciplina('${d.id}')">
+                    <span class="guia-disc-icon"><i data-lucide="${d.icono}" class="w-5 h-5"></i></span>
+                    <span class="guia-grow">
+                        <span class="guia-disc-nombre">${escapeHtml(d.nombreCorto)} <span class="guia-nfases">${d.nFases} fases</span></span>
+                        <span class="guia-desc">${escapeHtml(d.resumen)}</span>
+                        ${perfil.faseEnTrabajo ? `<span class="guia-pill-soft">EN TRABAJO · ${escapeHtml(perfil.faseEnTrabajoNombre || perfil.faseEnTrabajo)}</span>` : ''}
+                    </span>
+                    <i data-lucide="chevron-right" class="w-5 h-5 guia-chev"></i>
+                </button>
+                <button type="button" class="guia-elegir-btn" onclick="app.elegirDisciplinaGuia('${d.id}')"><i data-lucide="star" class="w-4 h-4"></i> Elegir como mi disciplina</button>
+            </div>`;
         };
-        return `
+        const intro = `
         <div class="guia-intro">
             <h2 class="guia-h1">Guía técnica por disciplina</h2>
             <p class="guia-desc">Fases, claves y ejercicios técnicos de cada prueba, con sus fuentes. Los ejercicios técnicos son lo principal; el gimnasio, el complemento.</p>
-        </div>
+        </div>`;
+        if (!principal) {
+            return `${intro}
+            <div class="solid-card guia-choose">
+                <span class="guia-pill-soft">SIN DISCIPLINA ELEGIDA</span>
+                <h3 class="guia-choose-title">Elige tu disciplina</h3>
+                <p class="guia-desc">Todavía no has elegido ninguna. Toca una disciplina para ver su guía, o márcala con «Elegir como mi disciplina» y saldrá destacada aquí como la tuya. Podrás cambiarla cuando quieras.</p>
+            </div>
+            <h3 class="guia-h2">Todas las disciplinas</h3>
+            <div class="guia-disc-list">${GUIA_DISCIPLINAS.map(card).join('')}</div>`;
+        }
+        const perfilP = this.guiaPerfilDisc(principal.id, false);
+        const heroFase = perfilP.faseEnTrabajoNombre || null;
+        const otras = GUIA_DISCIPLINAS.filter(d => d.id !== principal.id);
+        return `${intro}
         <div class="guia-hero">
             <span class="guia-pill">TU DISCIPLINA</span>
             <h3 class="guia-hero-title">${escapeHtml(principal.nombre)}</h3>
@@ -4917,6 +4946,7 @@ class AthleticsApp {
             <button type="button" class="guia-hero-btn" onclick="app.guiaContinuar()">${heroFase ? 'Continuar' : 'Ver las fases'} <i data-lucide="arrow-right" class="w-4 h-4"></i></button>
         </div>
         <h3 class="guia-h2">Otras disciplinas</h3>
+        <p class="guia-desc guia-mb">¿Cambias de prueba? Marca otra como tu disciplina y pasará a destacarse arriba. Tus fases en trabajo y notas de cada disciplina se conservan.</p>
         <div class="guia-disc-list">${otras.map(card).join('')}</div>`;
     }
     guiaFuentesHTML(guia) {
@@ -4946,6 +4976,9 @@ class AthleticsApp {
         <button type="button" class="guia-back" onclick="app.guiaBack()"><i data-lucide="chevron-left" class="w-4 h-4"></i> Disciplinas</button>
         <h2 class="guia-h1">${escapeHtml(meta.nombreCorto)}</h2>
         <p class="guia-desc">Las fases, en orden. Toca una para ver la técnica y los ejercicios.</p>
+        ${this.guiaDisciplinaPrincipalMeta()?.id === meta.id
+            ? '<span class="guia-pill-soft">TU DISCIPLINA</span>'
+            : `<button type="button" class="guia-btn2 guia-elegir-disc" onclick="app.elegirDisciplinaGuia('${meta.id}')"><i data-lucide="star" class="w-4 h-4"></i> Elegir como mi disciplina</button>`}
         <div class="guia-disc-list guia-mt">${fases}</div>
         ${this.guiaFuentesHTML(guia)}`;
     }
