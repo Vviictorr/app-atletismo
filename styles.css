@@ -920,3 +920,21 @@ body.picker-abierto { overflow: hidden; }
     .guia-sectag { color: #131a15; }
     .guia-check-on { color: #131a15; }
 }
+
+/* 4.30: elegir tu disciplina (ninguna preseleccionada) */
+.guia-choose { padding: 18px; margin-top: 14px; border: 2px dashed var(--accent); }
+.guia-choose-title { font-size: 1.35rem; font-weight: 700; margin: 8px 0 4px; color: var(--ink); }
+.guia-mb { margin-bottom: 10px; }
+.guia-disc-card { flex-direction: column; align-items: stretch; gap: 10px; cursor: default; }
+.guia-disc-main {
+    display: flex; align-items: center; gap: 12px; width: 100%;
+    text-align: left; background: none; border: none; color: var(--ink);
+    padding: 0; min-height: 48px; cursor: pointer; font: inherit;
+}
+.guia-elegir-btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    width: 100%; min-height: 44px; border-radius: 12px; cursor: pointer;
+    background: var(--accent-soft); border: 1px solid var(--line);
+    color: var(--accent-strong); font-weight: 800; font-size: .88rem; padding: 10px 12px;
+}
+.guia-elegir-disc { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
