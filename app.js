@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.28 · 17 dic 2026';
+const APP_VERSION = 'v4.29 · 18 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
 // y en silencio; Android puede agrupar o retrasar el repintado en
@@ -1113,6 +1113,59 @@ function buildEspContenido({ calentamiento = '', principal = '', vuelta = '' } =
     if (vuelta.trim()) parts.push('Vuelta a la calma:\n' + vuelta.trim());
     return parts.join('\n\n');
 }
+// ==========================================
+// RONDA 4.29: guia tecnica por disciplinas en Trabajo especifico.
+// Indice ligero (siempre cargado) + un asset diferido por disciplina
+// (guia-*.js, solo datos, transcrito de documentos verificados con
+// fuentes). El contenido NO va en Firebase: es igual para todos.
+// Datos del usuario, opcionales y nuevos: guiaPerfil{} (fase en
+// trabajo y notas por fase) y guia{} dentro de cada sesion de
+// especifico[] registrada desde la guia. Los documentos viejos sin
+// esos campos cargan igual que antes.
+// ==========================================
+const ESP_VIEWS = ['guia', 'registrar', 'historial'];
+const GUIA_DISCIPLINAS = [
+    { id: 'jabalina', nombre: "Lanzamiento de jabalina", nombreCorto: "Jabalina", icono: 'target', resumen: "Agarre, carrera, cruces, posición, bloqueo, suelta y recuperación", nFases: 7, disciplinaRegistro: 'Jabalina', asset: './guia-jabalina.js', varName: 'GUIA_JABALINA', principal: true },
+    { id: 'velocidad', nombre: "Velocidad (100 / 200 / 400 m)", nombreCorto: "Velocidad", icono: 'zap', resumen: "Salida, aceleración, velocidad máxima, curva y llegada", nFases: 6, disciplinaRegistro: 'Velocidad', asset: './guia-velocidad.js', varName: 'GUIA_VELOCIDAD' },
+    { id: 'vallas', nombre: "Vallas (100/110 y 400 m)", nombreCorto: "Vallas", icono: 'flag', resumen: "Aproximación, batida, pierna de ataque y de paso, ritmo entre vallas", nFases: 7, disciplinaRegistro: 'Velocidad', asset: './guia-vallas.js', varName: 'GUIA_VALLAS' },
+    { id: 'medio-fondo', nombre: "Medio fondo y fondo", nombreCorto: "Medio fondo / fondo", icono: 'timer', resumen: "Salida, ritmo, técnica económica, táctica y cierre", nFases: 6, disciplinaRegistro: 'Fondo', asset: './guia-medio-fondo.js', varName: 'GUIA_MEDIO_FONDO' },
+    { id: 'marcha', nombre: "Marcha atlética", nombreCorto: "Marcha", icono: 'footprints', resumen: "Contacto, pierna recta, cadera, brazos y legalidad con fatiga", nFases: 7, disciplinaRegistro: 'Fondo', asset: './guia-marcha.js', varName: 'GUIA_MARCHA' },
+    { id: 'longitud', nombre: "Salto de longitud", nombreCorto: "Longitud", icono: 'arrow-right', resumen: "Carrera, últimos pasos, batida, vuelo y caída", nFases: 5, disciplinaRegistro: 'Saltos', asset: './guia-longitud.js', varName: 'GUIA_LONGITUD' },
+    { id: 'triple', nombre: "Triple salto", nombreCorto: "Triple", icono: 'repeat', resumen: "Carrera, hop, step, jump y caída", nFases: 5, disciplinaRegistro: 'Saltos', asset: './guia-triple.js', varName: 'GUIA_TRIPLE' },
+    { id: 'altura', nombre: "Salto de altura", nombreCorto: "Altura", icono: 'arrow-up', resumen: "Carrera recta, curva, batida, franqueo y caída", nFases: 5, disciplinaRegistro: 'Saltos', asset: './guia-altura.js', varName: 'GUIA_ALTURA' },
+    { id: 'pertiga', nombre: "Salto con pértiga", nombreCorto: "Pértiga", icono: 'trending-up', resumen: "Carrera, clavada, batida, balanceo, extensión y franqueo", nFases: 7, disciplinaRegistro: 'Saltos', asset: './guia-pertiga.js', varName: 'GUIA_PERTIGA' },
+    { id: 'peso', nombre: "Lanzamiento de peso", nombreCorto: "Peso", icono: 'circle-dot', resumen: "Agarre, desplazamiento lineal y giratorio, potencia y entrega", nFases: 6, disciplinaRegistro: 'Lanzamientos', asset: './guia-peso.js', varName: 'GUIA_PESO' },
+    { id: 'disco', nombre: "Lanzamiento de disco", nombreCorto: "Disco", icono: 'disc', resumen: "Preparación, entrada, vuelo, posición de potencia y entrega", nFases: 6, disciplinaRegistro: 'Lanzamientos', asset: './guia-disco.js', varName: 'GUIA_DISCO' },
+    { id: 'martillo', nombre: "Lanzamiento de martillo", nombreCorto: "Martillo", icono: 'rotate-cw', resumen: "Agarre, volteos, entrada, giros y entrega", nFases: 6, disciplinaRegistro: 'Lanzamientos', asset: './guia-martillo.js', varName: 'GUIA_MARTILLO' }
+];
+const GUIA_SENSACIONES = [
+    { id: 'mal', etiqueta: 'Mal' },
+    { id: 'regular', etiqueta: 'Regular' },
+    { id: 'bien', etiqueta: 'Bien' },
+    { id: 'muy-bien', etiqueta: 'Muy bien' }
+];
+function guiaDisciplinaMeta(id) { return GUIA_DISCIPLINAS.find(d => d.id === id) || null; }
+// Carga diferida generica (mismo patron que loadTechniqueAsset:
+// promesa cacheada por asset y borrada si falla, para reintentar).
+const _lazyScriptPromises = {};
+function loadLazyScript(asset, varName) {
+    if (window[varName]) return Promise.resolve(window[varName]);
+    if (!_lazyScriptPromises[asset]) {
+        _lazyScriptPromises[asset] = new Promise((resolve, reject) => {
+            const sc = document.createElement('script');
+            sc.src = asset;
+            sc.onload = () => window[varName] ? resolve(window[varName]) : reject(new Error('guia asset vacio'));
+            sc.onerror = () => { delete _lazyScriptPromises[asset]; reject(new Error('guia asset')); };
+            document.head.appendChild(sc);
+        });
+    }
+    return _lazyScriptPromises[asset];
+}
+// Cita breve visible: primera parte de la etiqueta de la fuente.
+function guiaFuenteCorta(fuente) {
+    if (!fuente) return '';
+    return String(fuente.etiqueta || fuente.id || '').split(/[,—(]/)[0].trim();
+}
 // Lunes de la semana de una fecha (para filtrar por semana).
 function espWeekStart(fechaStr) {
     const d = new Date(fechaStr + 'T12:00:00');
@@ -1519,6 +1572,15 @@ class AthleticsApp {
         // RONDA 4.3: filtros del historial especifico.
         this.espFilterDisc = 'todas';
         this.espFilterWeek = 'todas';
+        // RONDA 4.29: sub-vista de Especifico y sitio dentro de la
+        // guia (disciplina/fase), persistidos en navState. La pantalla
+        // de sesion tecnica y su borrador viven solo en memoria.
+        this._espView = 'guia';
+        this._guiaDisciplina = null;
+        this._guiaFase = null;
+        this._guiaSesion = false;
+        this._guiaDraft = null;
+        this._guiaError = null;
         
         const today = new Date().toISOString().split('T')[0];
         ['esp-fecha', 'gym-fecha', 'test-gym-fecha', 'test-lanz-fecha', 'comp-fecha'].forEach(id => {
@@ -1538,7 +1600,10 @@ class AthleticsApp {
             customRoutines: [],
             arcadeRecords: {},
             antropometria: [],
-            antropometriaPerfil: {}
+            antropometriaPerfil: {},
+            // 4.29: perfil de la guia tecnica (opcional; documentos
+            // viejos no lo tienen y cargan con {}).
+            guiaPerfil: {}
         };
     }
 
@@ -1739,6 +1804,10 @@ class AthleticsApp {
             // para no perder el sitio al recargar (solo localStorage).
             rankSubgroup: this._openRankSubgroup || null,
             rankGroups: Array.isArray(this._openRankGroups) ? this._openRankGroups : null,
+            // RONDA 4.29: sub-vista de Especifico y sitio en la guia.
+            espView: ESP_VIEWS.includes(this._espView) ? this._espView : 'guia',
+            guiaDisciplina: guiaDisciplinaMeta(this._guiaDisciplina) ? this._guiaDisciplina : null,
+            guiaFase: (typeof this._guiaFase === 'string' && this._guiaFase) ? this._guiaFase : null,
             savedAt: Date.now()
         });
         try { localStorage.setItem(this.navStateKey(), nav); } catch (e) {}
@@ -1809,7 +1878,7 @@ class AthleticsApp {
             const hasDraft = this.hasGymDraftPreAuth();
             const nav = resolveStartupNav(savedNav, hasDraft);
             if (savedNav) this.applyRankNavState(savedNav);
-            this.applyNavStateLight(nav.tab, nav.gymView);
+            this.applyNavStateLight(nav.tab, nav.gymView, savedNav);
         } catch (e) {}
     }
     // ¿Hay un borrador valido sin saber el usuario? Lee las claves
@@ -1832,12 +1901,15 @@ class AthleticsApp {
     // restauracion pre-auth; el render completo lo hace switchTab()
     // tras iniciar sesion. No persiste: no debe pisar la clave del
     // usuario con :anon antes de saber quien es.
-    applyNavStateLight(tab, gymView) {
+    applyNavStateLight(tab, gymView, nav) {
         const n = normalizeNavState({ tab, gymView });
         const t = n.tab || 'dashboard';
         const gv = GYM_VIEWS.includes(n.gymView) ? n.gymView : 'entrenar';
         this._currentTab = t;
         this._gymView = gv;
+        // RONDA 4.29: sitio en Especifico/guia (validado; lo
+        // desconocido cae a la guia/disciplinas, nunca a blanco).
+        this.applyEspNavState(nav);
         document.querySelectorAll('.tab-content').forEach(el => el.classList.add('hidden'));
         document.getElementById(`tab-${t}`)?.classList.remove('hidden');
         document.querySelectorAll('.tab-btn, .bottom-nav-btn, .more-nav-btn').forEach(btn => {
@@ -1853,6 +1925,32 @@ class AthleticsApp {
         });
         GYM_VIEWS.forEach(v => {
             document.getElementById(`gym-view-${v}`)?.classList.toggle('hidden', v !== gv);
+        });
+        this.paintEspViewLight();
+    }
+    // RONDA 4.29: valida y fija sub-vista de Especifico + disciplina/
+    // fase de la guia desde el navState guardado, sin pintar contenido
+    // (eso lo hace switchEspView/renderGuia tras iniciar sesion). La
+    // fase se comprueba contra el asset al cargarlo: si ya no existe,
+    // se cae a la lista de fases de esa disciplina.
+    applyEspNavState(nav) {
+        if (!nav || typeof nav !== 'object') return;
+        this._espView = ESP_VIEWS.includes(nav.espView) ? nav.espView : 'guia';
+        this._guiaDisciplina = guiaDisciplinaMeta(nav.guiaDisciplina) ? nav.guiaDisciplina : null;
+        this._guiaFase = (this._guiaDisciplina && typeof nav.guiaFase === 'string' && /^[a-z0-9-]+$/.test(nav.guiaFase)) ? nav.guiaFase : null;
+        this._guiaSesion = false;
+        this._guiaDraft = null;
+    }
+    // Pinta solo el segmentado y los contenedores de Especifico.
+    paintEspViewLight() {
+        const view = ESP_VIEWS.includes(this._espView) ? this._espView : 'guia';
+        document.querySelectorAll('.esp-subtab').forEach(btn => {
+            const active = btn.dataset.espView === view;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        ESP_VIEWS.forEach(v => {
+            document.getElementById(`esp-view-${v}`)?.classList.toggle('hidden', v !== view);
         });
     }
     // Si hay descanso activo o pausado, la barra debe estar visible:
@@ -1902,6 +2000,8 @@ class AthleticsApp {
         // persiste el estado al entrar, y si _gymView aún fuera
         // 'entrenar' guardaría la sub-vista vieja antes de corregirla.
         if (nav.tab === 'gimnasio') this._gymView = nav.gymView || 'entrenar';
+        // RONDA 4.29: idem con Especifico/guia, antes de persistir.
+        this.applyEspNavState(nav);
         this.switchTab(nav.tab);
         if (nav.tab === 'gimnasio') this.switchGymView(nav.gymView || 'entrenar');
     }
@@ -4486,6 +4586,7 @@ class AthleticsApp {
 
         setTimeout(() => this.renderCharts(), 50);
         if(tabId === 'gimnasio') this.switchGymView(this._gymView || 'entrenar');
+        if(tabId === 'especifico') this.switchEspView(this._espView || 'guia');
         if(tabId === 'ranking') this.updateRankingDropdown();
         if(tabId === 'copia') this.renderBackupCounts();
         if(tabId === 'antropometria') this.renderAnthropometry();
@@ -4528,6 +4629,436 @@ class AthleticsApp {
         if (view === 'tests') { this.renderTestsList(); this.setTestType(this.activeTestType || 'lanzamientos'); }
         if (view === 'top') this.renderGymTopGlobal();
         this.renderCharts();
+    }
+
+    // ==========================================
+    // RONDA 4.29: sub-vistas de Especifico (Guia / Registrar /
+    // Historial) y guia tecnica por disciplinas. Registrar e
+    // Historial son las tarjetas de siempre, intactas; la guia se
+    // suma sin quitar nada. Las sesiones tecnicas se guardan en
+    // especifico[] con un campo opcional guia{} (ver
+    // guardarSesionGuia) y el estado de la guia en guiaPerfil{}.
+    // ==========================================
+    switchEspView(view) {
+        if (!ESP_VIEWS.includes(view)) view = 'guia';
+        this._espView = view;
+        this.persistNavState();
+        this.paintEspViewLight();
+        if (view === 'guia') this.renderGuia();
+        if (view === 'historial') this.renderEspecificoList();
+    }
+    // Perfil de guia de una disciplina (lectura defensiva: un
+    // documento viejo no trae guiaPerfil y se lee como {}).
+    guiaPerfilDisc(id, crear) {
+        if (!this.data.guiaPerfil || typeof this.data.guiaPerfil !== 'object') this.data.guiaPerfil = {};
+        if (!this.data.guiaPerfil.disciplinas || typeof this.data.guiaPerfil.disciplinas !== 'object') {
+            if (!crear) return {};
+            this.data.guiaPerfil.disciplinas = {};
+        }
+        let d = this.data.guiaPerfil.disciplinas[id];
+        if (!d || typeof d !== 'object') {
+            if (!crear) return {};
+            d = {};
+            this.data.guiaPerfil.disciplinas[id] = d;
+        }
+        return d;
+    }
+    guiaDisciplinaPrincipalMeta() {
+        const id = this.data.guiaPerfil && this.data.guiaPerfil.disciplinaPrincipal;
+        return guiaDisciplinaMeta(id) || GUIA_DISCIPLINAS.find(d => d.principal) || GUIA_DISCIPLINAS[0];
+    }
+    guiaScrollTop() {
+        // El segmentado es sticky: scrollIntoView sobre el no mueve
+        // la pagina (ya esta "visible" pegado). Se calcula desde la
+        // seccion, que no es sticky, dejando sitio a la cabecera.
+        const sec = document.getElementById('tab-especifico');
+        if (!sec) return;
+        const y = sec.getBoundingClientRect().top + window.scrollY - 150;
+        window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+    }
+    openGuiaDisciplina(id) {
+        if (!guiaDisciplinaMeta(id)) return;
+        this._guiaDisciplina = id;
+        this._guiaFase = null;
+        this._guiaSesion = false;
+        this._guiaDraft = null;
+        this._guiaError = null;
+        this.persistNavState();
+        this.renderGuia();
+        this.guiaScrollTop();
+    }
+    openGuiaFase(faseId) {
+        this._guiaFase = faseId || null;
+        this._guiaSesion = false;
+        this._guiaDraft = null;
+        this.persistNavState();
+        this.renderGuia();
+        this.guiaScrollTop();
+    }
+    guiaBack() {
+        if (this._guiaSesion) { this._guiaSesion = false; this._guiaDraft = null; }
+        else if (this._guiaFase) this._guiaFase = null;
+        else this._guiaDisciplina = null;
+        this.persistNavState();
+        this.renderGuia();
+        this.guiaScrollTop();
+    }
+    // Continuar desde el hero: a la fase en trabajo si la hay, si no
+    // a la lista de fases de la disciplina principal.
+    guiaContinuar() {
+        const meta = this.guiaDisciplinaPrincipalMeta();
+        const perfil = this.guiaPerfilDisc(meta.id, false);
+        this._guiaDisciplina = meta.id;
+        this._guiaFase = perfil.faseEnTrabajo || null;
+        this._guiaSesion = false;
+        this._guiaDraft = null;
+        this._guiaError = null;
+        this.persistNavState();
+        this.renderGuia();
+        this.guiaScrollTop();
+    }
+    async marcarFaseEnTrabajo(faseId, faseNombre) {
+        const id = this._guiaDisciplina;
+        if (!id) return;
+        const perfil = this.guiaPerfilDisc(id, true);
+        if (perfil.faseEnTrabajo === faseId) {
+            delete perfil.faseEnTrabajo;
+            delete perfil.faseEnTrabajoNombre;
+            this.showToast('Fase quitada de «en trabajo»', 'info');
+        } else {
+            perfil.faseEnTrabajo = faseId;
+            perfil.faseEnTrabajoNombre = faseNombre || faseId;
+            this.showToast(`«${faseNombre || faseId}» es tu fase en trabajo`, 'success');
+        }
+        await this.saveToCloud();
+        this.renderGuia();
+    }
+    async guardarNotasFase() {
+        const id = this._guiaDisciplina, faseId = this._guiaFase;
+        if (!id || !faseId) return;
+        const propia = (document.getElementById('guia-nota-propia')?.value || '').trim();
+        const entrenador = (document.getElementById('guia-nota-entrenador')?.value || '').trim();
+        const perfil = this.guiaPerfilDisc(id, true);
+        if (!perfil.notasFase || typeof perfil.notasFase !== 'object') perfil.notasFase = {};
+        if (!perfil.notaEntrenadorFase || typeof perfil.notaEntrenadorFase !== 'object') perfil.notaEntrenadorFase = {};
+        if (propia) perfil.notasFase[faseId] = propia; else delete perfil.notasFase[faseId];
+        if (entrenador) perfil.notaEntrenadorFase[faseId] = entrenador; else delete perfil.notaEntrenadorFase[faseId];
+        await this.saveToCloud();
+        this.showToast('Notas de la fase guardadas', 'success');
+        this.renderGuia();
+    }
+    openGuiaSesion() {
+        const meta = guiaDisciplinaMeta(this._guiaDisciplina);
+        const guia = meta && window[meta.varName];
+        const fase = guia && (guia.fases || []).find(f => f.id === this._guiaFase);
+        if (!meta || !fase) return;
+        this._guiaDraft = {
+            disciplinaId: meta.id, faseId: fase.id,
+            hechos: [], sensacion: null,
+            fecha: new Date().toISOString().split('T')[0], rpe: '8', nota: '', notaEntrenador: ''
+        };
+        this._guiaSesion = true;
+        this.renderGuia();
+        this.guiaScrollTop();
+    }
+    toggleGuiaDrill(drillId) {
+        if (!this._guiaDraft) return;
+        const i = this._guiaDraft.hechos.indexOf(drillId);
+        if (i >= 0) this._guiaDraft.hechos.splice(i, 1);
+        else this._guiaDraft.hechos.push(drillId);
+        this.guiaSyncDraftInputs();
+        this.renderGuia();
+    }
+    setGuiaSensacion(id) {
+        if (!this._guiaDraft) return;
+        this._guiaDraft.sensacion = this._guiaDraft.sensacion === id ? null : id;
+        this.guiaSyncDraftInputs();
+        this.renderGuia();
+    }
+    // Antes de repintar la sesion, recoge lo escrito para no perderlo.
+    guiaSyncDraftInputs() {
+        if (!this._guiaDraft) return;
+        const get = id => document.getElementById(id)?.value;
+        if (get('guia-sesion-fecha') !== undefined) this._guiaDraft.fecha = get('guia-sesion-fecha');
+        if (get('guia-sesion-rpe') !== undefined) this._guiaDraft.rpe = get('guia-sesion-rpe');
+        if (get('guia-sesion-nota') !== undefined) this._guiaDraft.nota = get('guia-sesion-nota');
+        if (get('guia-sesion-entrenador') !== undefined) this._guiaDraft.notaEntrenador = get('guia-sesion-entrenador');
+    }
+    async guardarSesionGuia() {
+        const meta = guiaDisciplinaMeta(this._guiaDisciplina);
+        const guia = meta && window[meta.varName];
+        const fase = guia && (guia.fases || []).find(f => f.id === this._guiaFase);
+        if (!meta || !fase || !this._guiaDraft) return;
+        this.guiaSyncDraftInputs();
+        const d = this._guiaDraft;
+        const rpeNum = parseInt(d.rpe, 10);
+        if (!d.fecha || isNaN(rpeNum) || rpeNum < 1 || rpeNum > 10) {
+            this.showToast('Pon la fecha y un RPE de 1 a 10.', 'error');
+            return;
+        }
+        // Foto del momento: id + nombre + hecho. Si el contenido
+        // cambia algun dia, la sesion sigue leyendose igual.
+        const drills = (fase.drills || []).map(dr => ({
+            id: dr.id, nombre: dr.nombre, hecho: d.hechos.includes(dr.id)
+        }));
+        const principal = drills.map(dr => dr.nombre + (dr.hecho ? ' ✓' : ' (pendiente)')).join('\n');
+        const nota = (d.nota || '').trim();
+        const notaEntrenador = (d.notaEntrenador || '').trim();
+        const notas = [nota, notaEntrenador ? `Entrenador: ${notaEntrenador}` : ''].filter(Boolean).join('\n');
+        const sesion = {
+            id: Date.now().toString(),
+            fecha: d.fecha,
+            disciplina: meta.disciplinaRegistro,
+            rpe: String(rpeNum),
+            tipo: 'Técnica',
+            foco: fase.nombre,
+            principal,
+            contenido: buildEspContenido({ principal }),
+            notas,
+            guia: {
+                disciplinaId: meta.id,
+                faseId: fase.id,
+                faseNombre: fase.nombre,
+                drills,
+                ...(d.sensacion ? { sensacion: d.sensacion } : {}),
+                ...(notaEntrenador ? { notaEntrenador } : {})
+            }
+        };
+        this.data.especifico.unshift(sesion);
+        await this.saveToCloud();
+        this._guiaSesion = false;
+        this._guiaDraft = null;
+        this.persistNavState();
+        this.renderAll();
+        this.renderGuia();
+        this.showToast(`Sesión técnica de ${fase.nombre} guardada en tu historial`, 'success');
+        this.guiaScrollTop();
+    }
+    // ---- Render de la guia ----
+    renderGuia() {
+        const root = document.getElementById('guia-root');
+        if (!root) return;
+        const meta = guiaDisciplinaMeta(this._guiaDisciplina);
+        if (!meta) { root.innerHTML = this.guiaDisciplinasHTML(); safeCreateIcons(); return; }
+        const guia = window[meta.varName];
+        if (!guia) {
+            if (this._guiaError === meta.id) {
+                root.innerHTML = `
+                <div class="solid-card p-6 guia-empty">
+                    <button type="button" class="guia-back" onclick="app.guiaBack()"><i data-lucide="chevron-left" class="w-4 h-4"></i> Disciplinas</button>
+                    <p class="guia-empty-title">No se pudo cargar la guía de ${escapeHtml(meta.nombreCorto)}.</p>
+                    <p class="guia-desc">Revisa la conexión y vuelve a intentarlo. Registrar e Historial siguen funcionando.</p>
+                    <button type="button" class="btn-primary guia-btn" onclick="app.reintentarGuia()">Reintentar</button>
+                </div>`;
+                safeCreateIcons();
+                return;
+            }
+            root.innerHTML = `
+            <div class="solid-card p-6 guia-empty">
+                <button type="button" class="guia-back" onclick="app.guiaBack()"><i data-lucide="chevron-left" class="w-4 h-4"></i> Disciplinas</button>
+                <p class="guia-desc">Cargando la guía de ${escapeHtml(meta.nombreCorto)}…</p>
+            </div>`;
+            safeCreateIcons();
+            loadLazyScript(meta.asset, meta.varName)
+                .then(() => { if (this._guiaDisciplina === meta.id) this.renderGuia(); })
+                .catch(() => { this._guiaError = meta.id; if (this._guiaDisciplina === meta.id) this.renderGuia(); });
+            return;
+        }
+        this._guiaError = null;
+        const fase = this._guiaFase ? (guia.fases || []).find(f => f.id === this._guiaFase) : null;
+        if (this._guiaFase && !fase) {
+            // Fase guardada que ya no existe en el contenido: lista.
+            this._guiaFase = null;
+            this._guiaSesion = false;
+            this._guiaDraft = null;
+            this.persistNavState();
+        }
+        if (this._guiaSesion && fase && this._guiaDraft) {
+            root.innerHTML = this.guiaSesionHTML(meta, guia, fase);
+        } else if (fase) {
+            root.innerHTML = this.guiaFaseHTML(meta, guia, fase);
+            root.querySelectorAll('.guia-gym-ex').forEach(card => this.renderTechnique(card));
+        } else {
+            root.innerHTML = this.guiaFasesHTML(meta, guia);
+        }
+        safeCreateIcons();
+    }
+    reintentarGuia() {
+        this._guiaError = null;
+        this.renderGuia();
+    }
+    guiaDisciplinasHTML() {
+        const principal = this.guiaDisciplinaPrincipalMeta();
+        const perfilP = this.guiaPerfilDisc(principal.id, false);
+        const heroFase = perfilP.faseEnTrabajoNombre || null;
+        const otras = GUIA_DISCIPLINAS.filter(d => d.id !== principal.id);
+        const card = d => {
+            const perfil = this.guiaPerfilDisc(d.id, false);
+            return `
+            <button type="button" class="guia-disc-card" onclick="app.openGuiaDisciplina('${d.id}')">
+                <span class="guia-disc-icon"><i data-lucide="${d.icono}" class="w-5 h-5"></i></span>
+                <span class="guia-grow">
+                    <span class="guia-disc-nombre">${escapeHtml(d.nombreCorto)} <span class="guia-nfases">${d.nFases} fases</span></span>
+                    <span class="guia-desc">${escapeHtml(d.resumen)}</span>
+                    ${perfil.faseEnTrabajo ? `<span class="guia-pill-soft">EN TRABAJO · ${escapeHtml(perfil.faseEnTrabajoNombre || perfil.faseEnTrabajo)}</span>` : ''}
+                </span>
+                <i data-lucide="chevron-right" class="w-5 h-5 guia-chev"></i>
+            </button>`;
+        };
+        return `
+        <div class="guia-intro">
+            <h2 class="guia-h1">Guía técnica por disciplina</h2>
+            <p class="guia-desc">Fases, claves y ejercicios técnicos de cada prueba, con sus fuentes. Los ejercicios técnicos son lo principal; el gimnasio, el complemento.</p>
+        </div>
+        <div class="guia-hero">
+            <span class="guia-pill">TU DISCIPLINA</span>
+            <h3 class="guia-hero-title">${escapeHtml(principal.nombre)}</h3>
+            <p class="guia-hero-sub">${principal.nFases} fases${heroFase ? ` · estás trabajando: ${escapeHtml(heroFase)}` : ' · elige una fase para trabajarla'}</p>
+            <button type="button" class="guia-hero-btn" onclick="app.guiaContinuar()">${heroFase ? 'Continuar' : 'Ver las fases'} <i data-lucide="arrow-right" class="w-4 h-4"></i></button>
+        </div>
+        <h3 class="guia-h2">Otras disciplinas</h3>
+        <div class="guia-disc-list">${otras.map(card).join('')}</div>`;
+    }
+    guiaFuentesHTML(guia) {
+        const fuentes = (guia.fuentes || []).map(f => `
+            <li><strong>[${escapeHtml(f.id)}]</strong> ${escapeHtml(f.etiqueta)}${f.nota ? ` — ${escapeHtml(f.nota)}` : ''}
+            ${f.url ? `<br><a class="guia-fuente-link" href="${escapeHtml(f.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(f.url)}</a>` : ''}</li>`).join('');
+        const discrepancias = (guia.discrepancias || []).map(d => `<li>${escapeHtml(d)}</li>`).join('');
+        return `
+        ${discrepancias ? `<details class="guia-details"><summary>Discrepancias y puntos sin respaldo cerrado</summary><ul class="guia-fuentes-list">${discrepancias}</ul></details>` : ''}
+        <details class="guia-details"><summary>Fuentes de esta disciplina (${(guia.fuentes || []).length})</summary><ul class="guia-fuentes-list">${fuentes}</ul></details>`;
+    }
+    guiaFasesHTML(meta, guia) {
+        const perfil = this.guiaPerfilDisc(meta.id, false);
+        const fases = (guia.fases || []).map(f => {
+            const enTrabajo = perfil.faseEnTrabajo === f.id;
+            return `
+            <button type="button" class="guia-fase-card${enTrabajo ? ' guia-fase-work' : ''}" onclick="app.openGuiaFase('${f.id}')">
+                <span class="guia-num${enTrabajo ? ' guia-num-work' : ''}">${f.orden}</span>
+                <span class="guia-grow">
+                    <span class="guia-disc-nombre">${escapeHtml(f.nombre)}${enTrabajo ? ' <span class="guia-pill-soft">EN TRABAJO</span>' : ''}</span>
+                    <span class="guia-desc">${escapeHtml(f.resumen || '')}</span>
+                </span>
+                <i data-lucide="chevron-right" class="w-5 h-5 guia-chev"></i>
+            </button>`;
+        }).join('');
+        return `
+        <button type="button" class="guia-back" onclick="app.guiaBack()"><i data-lucide="chevron-left" class="w-4 h-4"></i> Disciplinas</button>
+        <h2 class="guia-h1">${escapeHtml(meta.nombreCorto)}</h2>
+        <p class="guia-desc">Las fases, en orden. Toca una para ver la técnica y los ejercicios.</p>
+        <div class="guia-disc-list guia-mt">${fases}</div>
+        ${this.guiaFuentesHTML(guia)}`;
+    }
+    guiaFaseHTML(meta, guia, fase) {
+        const perfil = this.guiaPerfilDisc(meta.id, false);
+        const enTrabajo = perfil.faseEnTrabajo === fase.id;
+        const fuentePorId = {};
+        (guia.fuentes || []).forEach(f => { fuentePorId[f.id] = f; });
+        const cita = ids => {
+            const nombres = [...new Set((ids || []).map(id => guiaFuenteCorta(fuentePorId[id])).filter(Boolean))];
+            return nombres.length ? `<p class="guia-src">Fuente: ${escapeHtml(nombres.join(' · '))}</p>` : '';
+        };
+        const claves = (fase.claves || []).map(c => `
+            <div class="guia-key"><span class="guia-tick"><i data-lucide="check" class="w-4 h-4"></i></span><span>${escapeHtml(c)}</span></div>`).join('');
+        const drills = (fase.drills || []).map(dr => `
+            <div class="guia-drill">
+                <div class="guia-drill-head">
+                    <span class="guia-drill-nombre">${escapeHtml(dr.nombre)}</span>
+                    ${dr.dosis ? `<span class="guia-tag">${escapeHtml(dr.dosis)}</span>` : ''}
+                </div>
+                ${dr.nombreOriginal ? `<p class="guia-drill-orig">${escapeHtml(dr.nombreOriginal)}</p>` : ''}
+                <p class="guia-drill-desc">${escapeHtml(dr.descripcion)}</p>
+                ${dr.objetivo ? `<p class="guia-drill-obj"><strong>Objetivo:</strong> ${escapeHtml(dr.objetivo)}</p>` : ''}
+                ${cita(dr.fuentes)}
+            </div>`).join('');
+        const gimnasio = (fase.gimnasio || []).map(g => {
+            const nombre = g.ejercicio;
+            const tieneTecnica = !!techniquePatternForExercise(nombre);
+            const nota = EXERCISE_NOTES[nombre] || '';
+            return `
+            <div class="guia-gym-ex" data-exercise="${escapeHtml(nombre)}">
+                <div class="guia-gym-head">
+                    <span class="guia-grow">
+                        <span class="guia-gym-nombre">${escapeHtml(nombre)}</span>
+                        <span class="guia-desc">${escapeHtml(EXERCISE_GROUP_MAP[nombre] || '')}${g.porque ? ` · ${escapeHtml(g.porque)}` : ''}</span>
+                    </span>
+                    ${tieneTecnica ? `<button type="button" onclick="app.toggleTechnique(this.closest('.guia-gym-ex'))" class="gym-technique-btn guia-tecnica-btn" aria-expanded="false"><i data-lucide="play" class="w-3.5 h-3.5"></i> Técnica</button>` : '<span class="guia-tag guia-tag-grey">Sin vídeo todavía</span>'}
+                </div>
+                ${!tieneTecnica && nota ? `<p class="guia-gym-nota">${escapeHtml(nota)}</p>` : ''}
+                ${tieneTecnica ? '<div class="gym-technique hidden"></div>' : ''}
+            </div>`;
+        }).join('');
+        const notaPropia = (perfil.notasFase && perfil.notasFase[fase.id]) || '';
+        const notaEntrenador = (perfil.notaEntrenadorFase && perfil.notaEntrenadorFase[fase.id]) || '';
+        return `
+        <button type="button" class="guia-back" onclick="app.guiaBack()"><i data-lucide="chevron-left" class="w-4 h-4"></i> ${escapeHtml(meta.nombreCorto)} · Fase ${fase.orden} de ${(guia.fases || []).length}</button>
+        <h2 class="guia-h1">${escapeHtml(fase.nombre)}</h2>
+        ${enTrabajo ? '<span class="guia-pill-soft">EN TRABAJO</span>' : ''}
+        <h3 class="guia-h2">Qué es</h3>
+        <p class="guia-texto">${escapeHtml(fase.queEs)}</p>
+        ${cita(fase.fuentes)}
+        <h3 class="guia-h2">Claves</h3>
+        <div class="solid-card guia-card">${claves}</div>
+        ${fase.errorTipico ? `<div class="guia-warn"><strong>Error típico:</strong> ${escapeHtml(fase.errorTipico)}</div>` : ''}
+        <h3 class="guia-h2">Ejercicios técnicos <span class="guia-sectag">LO PRINCIPAL</span></h3>
+        ${drills}
+        <p class="guia-src">Series y repeticiones solo donde la fuente las da; el resto lo marca tu entrenador.</p>
+        <h3 class="guia-h2">Gimnasio <span class="guia-sectag guia-sectag-grey">COMPLEMENTO</span></h3>
+        <div class="solid-card guia-card">${gimnasio || '<p class="guia-desc">Sin complemento de gimnasio con respaldo para esta fase: se entrena en la pista.</p>'}</div>
+        <p class="guia-src">Enlace propuesto por el grupo muscular que trabaja la fase; ninguna fuente prescribe estos ejercicios ni cargas concretas.</p>
+        <h3 class="guia-h2">Tus notas de esta fase</h3>
+        <div class="solid-card guia-card">
+            <label class="guia-label" for="guia-nota-propia">Nota propia</label>
+            <textarea id="guia-nota-propia" rows="2" class="guia-input" placeholder="Lo que te funciona, lo que te cuesta…">${escapeHtml(notaPropia)}</textarea>
+            <label class="guia-label" for="guia-nota-entrenador">Nota de tu entrenador</label>
+            <textarea id="guia-nota-entrenador" rows="2" class="guia-input" placeholder="Lo que te ha dicho tu entrenador…">${escapeHtml(notaEntrenador)}</textarea>
+            <button type="button" class="guia-btn2" onclick="app.guardarNotasFase()">Guardar notas</button>
+        </div>
+        <button type="button" class="btn-primary guia-btn" onclick="app.openGuiaSesion()">Registrar sesión técnica</button>
+        <button type="button" class="guia-btn2" onclick="app.marcarFaseEnTrabajo('${fase.id}', '${escapeHtml(fase.nombre).replace(/'/g, "\\'")}')">${enTrabajo ? 'Quitar de «en trabajo»' : 'Marcar como fase en trabajo'}</button>
+        ${this.guiaFuentesHTML(guia)}`;
+    }
+    guiaSesionHTML(meta, guia, fase) {
+        const d = this._guiaDraft;
+        const drills = (fase.drills || []).map(dr => {
+            const hecho = d.hechos.includes(dr.id);
+            return `
+            <button type="button" class="guia-check-row" onclick="app.toggleGuiaDrill('${dr.id}')" aria-pressed="${hecho}">
+                <span class="guia-check${hecho ? ' guia-check-on' : ''}">${hecho ? '<i data-lucide="check" class="w-4 h-4"></i>' : ''}</span>
+                <span class="guia-grow">
+                    <span class="guia-gym-nombre">${escapeHtml(dr.nombre)}</span>
+                    <span class="guia-desc">${hecho ? 'Hecho' : 'Pendiente'}${dr.dosis ? ` · ${escapeHtml(dr.dosis)}` : ''}</span>
+                </span>
+            </button>`;
+        }).join('');
+        const sensaciones = GUIA_SENSACIONES.map(s => `
+            <button type="button" class="guia-seg-btn${d.sensacion === s.id ? ' guia-seg-on' : ''}" onclick="app.setGuiaSensacion('${s.id}')" aria-pressed="${d.sensacion === s.id}">${s.etiqueta}</button>`).join('');
+        return `
+        <button type="button" class="guia-back" onclick="app.guiaBack()"><i data-lucide="chevron-left" class="w-4 h-4"></i> ${escapeHtml(fase.nombre)}</button>
+        <h2 class="guia-h1">Sesión técnica</h2>
+        <p class="guia-desc">${escapeHtml(meta.nombreCorto)} · ${escapeHtml(fase.nombre)}. Marca lo que has hecho hoy.</p>
+        <h3 class="guia-h2">Ejercicios de hoy</h3>
+        <div class="solid-card guia-card">${drills}</div>
+        <h3 class="guia-h2">Cómo ha ido</h3>
+        <div class="guia-seg">${sensaciones}</div>
+        <div class="solid-card guia-card guia-mt">
+            <div class="guia-grid2">
+                <div>
+                    <label class="guia-label" for="guia-sesion-fecha">Fecha</label>
+                    <input type="date" id="guia-sesion-fecha" class="guia-input" value="${escapeHtml(d.fecha || '')}">
+                </div>
+                <div>
+                    <label class="guia-label" for="guia-sesion-rpe">RPE (1-10)</label>
+                    <input type="number" id="guia-sesion-rpe" min="1" max="10" class="guia-input" value="${escapeHtml(d.rpe || '8')}">
+                </div>
+            </div>
+            <label class="guia-label" for="guia-sesion-nota">Nota</label>
+            <textarea id="guia-sesion-nota" rows="2" class="guia-input" placeholder="Cómo ha salido, qué has notado…">${escapeHtml(d.nota || '')}</textarea>
+            <label class="guia-label" for="guia-sesion-entrenador">Nota del entrenador</label>
+            <textarea id="guia-sesion-entrenador" rows="2" class="guia-input" placeholder="Lo que te ha corregido hoy…">${escapeHtml(d.notaEntrenador || '')}</textarea>
+        </div>
+        <button type="button" class="btn-primary guia-btn" onclick="app.guardarSesionGuia()">Guardar sesión</button>
+        <p class="guia-src guia-center">Queda en tu historial de trabajo específico, ligada a esta fase.</p>`;
     }
 
     setTestType(type) {
@@ -5052,6 +5583,8 @@ class AthleticsApp {
         const tabFor = { especifico: 'especifico', gym: 'gimnasio', tests: 'tests', competiciones: 'competiciones' };
         this.switchTab(tabFor[type]);
         if (type === 'especifico') {
+            // 4.29: el formulario vive en la sub-vista Registrar.
+            this.switchEspView('registrar');
             document.getElementById('esp-fecha').value = item.fecha || '';
             const discSel = document.getElementById('esp-disciplina');
             const known = ['Jabalina', 'Velocidad', 'Saltos', 'Lanzamientos', 'Fondo', 'Fuerza', 'Técnica general'];
@@ -5183,7 +5716,11 @@ class AthleticsApp {
             // 4.26: copia antigua sin antropometria conserva la actual
             // (validateBackupData no conoce this.data: se repone al importar).
             antropometria: obj.antropometria === undefined ? null : arr(obj.antropometria, 'antropometria'),
-            antropometriaPerfil: obj.antropometriaPerfil === undefined ? null : objField(obj.antropometriaPerfil, 'antropometriaPerfil')
+            antropometriaPerfil: obj.antropometriaPerfil === undefined ? null : objField(obj.antropometriaPerfil, 'antropometriaPerfil'),
+            // 4.29: mismo patron para el perfil de la guia: una copia
+            // antigua sin guiaPerfil conserva el actual al importar.
+            // Las sesiones de guia viajan dentro de especifico[].
+            guiaPerfil: obj.guiaPerfil === undefined ? null : objField(obj.guiaPerfil, 'guiaPerfil')
         };
         // Cada registro necesita un id estable; si falta, se genera uno (no se
         // inventan datos: solo se completa el identificador tecnico).
@@ -5263,6 +5800,7 @@ class AthleticsApp {
         catch (e) { this.showToast(e.message, 'error'); input.value = ''; return; }
         if (data.antropometria === null) data.antropometria = this.data.antropometria || [];
         if (data.antropometriaPerfil === null) data.antropometriaPerfil = this.data.antropometriaPerfil || {};
+        if (data.guiaPerfil === null) data.guiaPerfil = this.data.guiaPerfil || {};
         const counts = `específico: ${data.especifico.length}, gimnasio: ${data.gym.length}, tests: ${data.tests.length}, competiciones: ${data.competiciones.length}, antropometría: ${data.antropometria.length}`;
         const ok = await this.showConfirm({ title: 'Restaurar copia de seguridad', message: `Copia con ${counts}. ATENCIÓN: esto SOBRESCRIBIRÁ tus datos actuales en la nube con los del archivo. Esta acción no se puede deshacer.`, confirmText: 'Restaurar y sobrescribir', danger: true });
         if (!ok) { input.value = ''; return; }
@@ -5310,7 +5848,11 @@ class AthleticsApp {
                     customRoutines: d.customRoutines || [],
                     arcadeRecords: d.arcadeRecords || {},
                     antropometria: Array.isArray(d.antropometria) ? d.antropometria : [],
-                    antropometriaPerfil: (d.antropometriaPerfil && typeof d.antropometriaPerfil === 'object') ? d.antropometriaPerfil : {}
+                    antropometriaPerfil: (d.antropometriaPerfil && typeof d.antropometriaPerfil === 'object') ? d.antropometriaPerfil : {},
+                    // 4.29: lista blanca: sin esta linea, guiaPerfil
+                    // se perderia al cargar y el siguiente guardado lo
+                    // borraria de la nube.
+                    guiaPerfil: (d.guiaPerfil && typeof d.guiaPerfil === 'object') ? d.guiaPerfil : {}
                 };
 
                 const sortDesc = (a, b) => new Date(b.fecha) - new Date(a.fecha);
@@ -5436,6 +5978,10 @@ class AthleticsApp {
         }
         const duracionMin = parseInt(document.getElementById('esp-duracion')?.value);
         const wasEditing = this.editing.type === 'especifico';
+        // 4.29: al editar una sesion de la guia desde el formulario,
+        // se conserva su campo guia{} (el formulario no lo conoce y
+        // sustituir el elemento entero lo borraria).
+        const oldEsp = wasEditing ? this.data.especifico.find(x => x.id === this.editing.id) : null;
         const nuevo = {
             id: wasEditing ? this.editing.id : Date.now().toString(),
             fecha: document.getElementById('esp-fecha').value,
@@ -5451,7 +5997,8 @@ class AthleticsApp {
             ...(!isNaN(duracionMin) && duracionMin > 0 ? { duracionMin } : {}),
             ...((document.getElementById('esp-foco')?.value || '').trim() ? { foco: document.getElementById('esp-foco').value.trim() } : {}),
             ...((document.getElementById('esp-viento')?.value || '').trim() ? { viento: document.getElementById('esp-viento').value.trim() } : {}),
-            ...((document.getElementById('esp-clima')?.value || '').trim() ? { clima: document.getElementById('esp-clima').value.trim() } : {})
+            ...((document.getElementById('esp-clima')?.value || '').trim() ? { clima: document.getElementById('esp-clima').value.trim() } : {}),
+            ...(oldEsp && oldEsp.guia ? { guia: oldEsp.guia } : {})
         };
         if (wasEditing) {
             const i = this.data.especifico.findIndex(x => x.id === this.editing.id);
@@ -6129,8 +6676,11 @@ class AthleticsApp {
         this.renderPBSummary(pbs);
         this.renderBackupCounts();
         this.renderAnthropometry();
+        // 4.29: la guia refleja fase en trabajo/notas tras cargar o
+        // importar (si su asset aun no esta, renderGuia lo pide).
+        this.renderGuia();
         this.renderCharts();
-        
+
         safeCreateIcons();
     }
 
@@ -6173,10 +6723,18 @@ class AthleticsApp {
             const stat = (label, val) => `<div class="bg-[#1f1f23] rounded-lg border border-zinc-800 py-2.5 px-2"><div class="text-base font-black text-white">${val}</div><div class="text-[10px] uppercase font-bold text-zinc-500">${label}</div></div>`;
             statsEl.innerHTML = stat('Sesiones', items.length) + stat('RPE medio', rpeMedio) + stat('Minutos', mins > 0 ? mins : '--');
         }
-        if(!all.length) return c.innerHTML = this.emptyStateHTML('Aún no hay sesiones específicas. Registra la primera con el formulario de arriba.', 'Ir al formulario', "document.getElementById('form-especifico').scrollIntoView({behavior:'smooth'})");
+        if(!all.length) return c.innerHTML = this.emptyStateHTML('Aún no hay sesiones específicas. Registra la primera con el formulario o desde la guía técnica.', 'Ir al formulario', "app.switchEspView('registrar')");
         if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esos filtros.', 'Limpiar filtros', "app.setEspFilterDisc('todas'); app.setEspFilterWeek('todas'); document.getElementById('filter-especifico').value=''; app.setFilter('especifico','')", 'search-x', 'Sin resultados');
         c.innerHTML = items.map(item => {
             const chips = [];
+            // 4.29: sesion registrada desde la guia tecnica.
+            if (item.guia) {
+                const meta = guiaDisciplinaMeta(item.guia.disciplinaId);
+                const faseNombre = item.guia.faseNombre || item.foco || item.guia.faseId || '';
+                chips.push(`Guía · ${escapeHtml(meta ? meta.nombreCorto : item.guia.disciplinaId || '')}${faseNombre ? ' · ' + escapeHtml(faseNombre) : ''}`);
+                const sens = GUIA_SENSACIONES.find(s => s.id === item.guia.sensacion);
+                if (sens) chips.push(`Sensación: ${sens.etiqueta}`);
+            }
             if (item.tipo) chips.push(escapeHtml(item.tipo));
             if (item.duracionMin) chips.push(`${item.duracionMin} min`);
             if (item.foco) chips.push(`Foco: ${escapeHtml(item.foco)}`);
