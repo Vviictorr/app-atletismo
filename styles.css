@@ -938,3 +938,12 @@ body.picker-abierto { overflow: hidden; }
     color: var(--accent-strong); font-weight: 800; font-size: .88rem; padding: 10px 12px;
 }
 .guia-elegir-disc { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+
+/* RONDA 4.31: sub-vistas de Competiciones. Las etiquetas son largas
+   («Récords y evolución», «Registrar competición»): en móvil parten
+   en dos líneas dentro de su tercio, sin desbordar ni recortarse. */
+.comp-subtabs { scroll-margin-top: 76px; }
+.comp-subtab { white-space: normal; line-height: 1.15; text-align: center; }
+@media (max-width: 640px) {
+    .comp-subtab { padding: 8px 4px; font-size: .8rem; }
+}
