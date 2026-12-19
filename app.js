@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.30 · 18 dic 2026';
+const APP_VERSION = 'v4.31 · 19 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
 // y en silencio; Android puede agrupar o retrasar el repintado en
@@ -1124,6 +1124,9 @@ function buildEspContenido({ calentamiento = '', principal = '', vuelta = '' } =
 // esos campos cargan igual que antes.
 // ==========================================
 const ESP_VIEWS = ['guia', 'registrar', 'historial'];
+// RONDA 4.31: sub-vistas de Competiciones (Records y evolucion /
+// Registrar competicion / Historial), persistidas en navState.
+const COMP_VIEWS = ['records', 'registrar', 'historial'];
 const GUIA_DISCIPLINAS = [
     { id: 'jabalina', nombre: "Lanzamiento de jabalina", nombreCorto: "Jabalina", icono: 'target', resumen: "Agarre, carrera, cruces, posición, bloqueo, suelta y recuperación", nFases: 7, disciplinaRegistro: 'Jabalina', asset: './guia-jabalina.js', varName: 'GUIA_JABALINA' },
     { id: 'velocidad', nombre: "Velocidad (100 / 200 / 400 m)", nombreCorto: "Velocidad", icono: 'zap', resumen: "Salida, aceleración, velocidad máxima, curva y llegada", nFases: 6, disciplinaRegistro: 'Velocidad', asset: './guia-velocidad.js', varName: 'GUIA_VELOCIDAD' },
@@ -1348,15 +1351,15 @@ function normalizeNavState(s) {
     return { ...s, tab: normalizeNavTab(s.tab) };
 }
 function isValidNavState(s) {
-    return !!s && typeof s === 'object' && APP_TABS.includes(normalizeNavTab(s.tab)) && (!s.gymView || GYM_VIEWS.includes(s.gymView));
+    return !!s && typeof s === 'object' && APP_TABS.includes(normalizeNavTab(s.tab)) && (!s.gymView || GYM_VIEWS.includes(s.gymView)) && (!s.compView || COMP_VIEWS.includes(s.compView));
 }
 // Decisión de arranque: con borrador válido, Gimnasio > Entrenar aunque
 // estuviera en otra pestaña; sin borrador, la pestaña (y sub-vista)
 // guardada; sin nada guardado, Inicio.
 function resolveStartupNav(savedNav, hasDraft) {
-    if (hasDraft) return { tab: 'gimnasio', gymView: 'entrenar' };
-    if (isValidNavState(savedNav)) { const n = normalizeNavState(savedNav); return { tab: n.tab, gymView: n.gymView || 'entrenar' }; }
-    return { tab: 'dashboard', gymView: 'entrenar' };
+    if (hasDraft) return { tab: 'gimnasio', gymView: 'entrenar', compView: 'records' };
+    if (isValidNavState(savedNav)) { const n = normalizeNavState(savedNav); return { tab: n.tab, gymView: n.gymView || 'entrenar', compView: COMP_VIEWS.includes(n.compView) ? n.compView : 'records' }; }
+    return { tab: 'dashboard', gymView: 'entrenar', compView: 'records' };
 }
 // ¿Se guarda el borrador? Ronda 4.4: basta con estar en pleno entreno y
 // tener al menos una tarjeta de ejercicio (aunque sus series estén vacías:
@@ -1581,6 +1584,8 @@ class AthleticsApp {
         this._guiaSesion = false;
         this._guiaDraft = null;
         this._guiaError = null;
+        // RONDA 4.31: sub-vista de Competiciones, persistida en navState.
+        this._compView = 'records';
         
         const today = new Date().toISOString().split('T')[0];
         ['esp-fecha', 'gym-fecha', 'test-gym-fecha', 'test-lanz-fecha', 'comp-fecha'].forEach(id => {
@@ -1806,6 +1811,8 @@ class AthleticsApp {
             rankGroups: Array.isArray(this._openRankGroups) ? this._openRankGroups : null,
             // RONDA 4.29: sub-vista de Especifico y sitio en la guia.
             espView: ESP_VIEWS.includes(this._espView) ? this._espView : 'guia',
+            // RONDA 4.31: sub-vista de Competiciones.
+            compView: COMP_VIEWS.includes(this._compView) ? this._compView : 'records',
             guiaDisciplina: guiaDisciplinaMeta(this._guiaDisciplina) ? this._guiaDisciplina : null,
             guiaFase: (typeof this._guiaFase === 'string' && this._guiaFase) ? this._guiaFase : null,
             savedAt: Date.now()
@@ -1878,7 +1885,7 @@ class AthleticsApp {
             const hasDraft = this.hasGymDraftPreAuth();
             const nav = resolveStartupNav(savedNav, hasDraft);
             if (savedNav) this.applyRankNavState(savedNav);
-            this.applyNavStateLight(nav.tab, nav.gymView, savedNav);
+            this.applyNavStateLight(nav.tab, nav.gymView, { ...(savedNav || {}), compView: nav.compView });
         } catch (e) {}
     }
     // ¿Hay un borrador valido sin saber el usuario? Lee las claves
@@ -1918,7 +1925,7 @@ class AthleticsApp {
             if (active) btn.setAttribute('aria-current', 'page');
             else btn.removeAttribute('aria-current');
         });
-        document.querySelectorAll('.gym-subtab').forEach(btn => {
+        document.querySelectorAll('.gym-subtab[data-gym-view]').forEach(btn => {
             const active = btn.dataset.gymView === gv;
             btn.classList.toggle('active', active);
             btn.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -1927,6 +1934,10 @@ class AthleticsApp {
             document.getElementById(`gym-view-${v}`)?.classList.toggle('hidden', v !== gv);
         });
         this.paintEspViewLight();
+        // RONDA 4.31: sitio en Competiciones (validado; desconocido
+        // cae a Records, nunca a blanco).
+        this._compView = (nav && COMP_VIEWS.includes(nav.compView)) ? nav.compView : 'records';
+        this.paintCompViewLight();
     }
     // RONDA 4.29: valida y fija sub-vista de Especifico + disciplina/
     // fase de la guia desde el navState guardado, sin pintar contenido
@@ -1951,6 +1962,19 @@ class AthleticsApp {
         });
         ESP_VIEWS.forEach(v => {
             document.getElementById(`esp-view-${v}`)?.classList.toggle('hidden', v !== view);
+        });
+    }
+    // RONDA 4.31: pinta solo el segmentado y los contenedores de
+    // Competiciones, sin renderizar (restauracion pre-auth).
+    paintCompViewLight() {
+        const view = COMP_VIEWS.includes(this._compView) ? this._compView : 'records';
+        document.querySelectorAll('.comp-subtab').forEach(btn => {
+            const active = btn.dataset.compView === view;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        COMP_VIEWS.forEach(v => {
+            document.getElementById(`comp-view-${v}`)?.classList.toggle('hidden', v !== view);
         });
     }
     // Si hay descanso activo o pausado, la barra debe estar visible:
@@ -2002,6 +2026,8 @@ class AthleticsApp {
         if (nav.tab === 'gimnasio') this._gymView = nav.gymView || 'entrenar';
         // RONDA 4.29: idem con Especifico/guia, antes de persistir.
         this.applyEspNavState(nav);
+        // RONDA 4.31: idem con la sub-vista de Competiciones.
+        this._compView = COMP_VIEWS.includes(nav.compView) ? nav.compView : 'records';
         this.switchTab(nav.tab);
         if (nav.tab === 'gimnasio') this.switchGymView(nav.gymView || 'entrenar');
     }
@@ -4587,6 +4613,7 @@ class AthleticsApp {
         setTimeout(() => this.renderCharts(), 50);
         if(tabId === 'gimnasio') this.switchGymView(this._gymView || 'entrenar');
         if(tabId === 'especifico') this.switchEspView(this._espView || 'guia');
+        if(tabId === 'competiciones') this.switchCompView(this._compView || 'records');
         if(tabId === 'ranking') this.updateRankingDropdown();
         if(tabId === 'copia') this.renderBackupCounts();
         if(tabId === 'antropometria') this.renderAnthropometry();
@@ -4613,7 +4640,7 @@ class AthleticsApp {
         this._gymView = view;
         // RONDA 4.4: la sub-vista se persiste junto a la pestaña.
         this.persistNavState();
-        document.querySelectorAll('.gym-subtab').forEach(btn => {
+        document.querySelectorAll('.gym-subtab[data-gym-view]').forEach(btn => {
             const active = btn.dataset.gymView === view;
             btn.classList.toggle('active', active);
             btn.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -4646,6 +4673,32 @@ class AthleticsApp {
         this.paintEspViewLight();
         if (view === 'guia') this.renderGuia();
         if (view === 'historial') this.renderEspecificoList();
+    }
+    // ==========================================
+    // RONDA 4.31: sub-vistas de Competiciones (Records y evolucion /
+    // Registrar competicion / Historial). Las tres tarjetas de siempre
+    // repartidas, sin perder ni duplicar nada: PB + grafica de
+    // evolucion (con su selector de disciplina) en Records, el
+    // formulario intacto en Registrar (viento/intentos/progresion/
+    // combinadas segun disciplina) y buscador + lista con
+    // editar/borrar en Historial. Las vistas ocultas quedan en el DOM,
+    // asi el borrador del formulario se conserva al cambiar de
+    // subapartado. Sin campos nuevos: compView vive en navState
+    // (localStorage), nunca en Firestore.
+    // ==========================================
+    switchCompView(view) {
+        if (!COMP_VIEWS.includes(view)) view = 'records';
+        this._compView = view;
+        this.persistNavState();
+        this.paintCompViewLight();
+        if (view === 'records') {
+            this.renderPBSummary(this.computePBs());
+            // El canvas en una sub-vista oculta no se pinta: se repinta
+            // ya visible (mismo criterio que Gimnasio/Tests).
+            setTimeout(() => this.renderCharts(), 50);
+            safeCreateIcons();
+        }
+        if (view === 'historial') { this.renderCompeticionesList(); safeCreateIcons(); }
     }
     // Perfil de guia de una disciplina (lectura defensiva: un
     // documento viejo no trae guiaPerfil y se lee como {}).
@@ -5661,6 +5714,8 @@ class AthleticsApp {
             }
             document.getElementById('form-test-gym')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         } else if (type === 'competiciones') {
+            // 4.31: el formulario vive en la sub-vista Registrar.
+            this.switchCompView('registrar');
             document.getElementById('comp-fecha').value = item.fecha || '';
             document.getElementById('comp-nombre').value = item.nombre || '';
             const disc = document.getElementById('comp-disciplina');
@@ -6286,7 +6341,7 @@ class AthleticsApp {
         const nombreComp = document.getElementById('comp-nombre').value.trim();
         const resultadoComp = document.getElementById('comp-resultado').value.trim();
         if (!nombreComp || !resultadoComp) {
-            this.showToast('Falta el nombre del campeonato y la marca (resultado).', 'error');
+            this.showToast('Falta el nombre y la marca (resultado).', 'error');
             return;
         }
         const disc = document.getElementById('comp-disciplina').value;
@@ -6894,8 +6949,10 @@ class AthleticsApp {
         const c = document.getElementById('lista-competiciones');
         if (!c) return;
         const items = this.filterItems(this.data.competiciones, this.filters.competiciones, ['nombre', 'disciplina', 'resultado', 'fecha', 'notas']);
-        if(!this.data.competiciones.length) return c.innerHTML = this.emptyStateHTML('Aún no hay competiciones registradas. Registra la primera con el formulario de arriba.', 'Ir al formulario', "document.getElementById('form-competicion').scrollIntoView({behavior:'smooth'})");
-        if(!items.length) return c.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', 'Limpiar búsqueda', "document.getElementById('filter-competiciones').value=''; app.setFilter('competiciones','')", 'search-x', 'Sin resultados');
+        // 4.31: tras repintar (p. ej. al teclear en el buscador) hay
+        // que recrear los iconos Lucide o editar/borrar quedan invisibles.
+        if(!this.data.competiciones.length) { c.innerHTML = this.emptyStateHTML('Aún no hay competiciones registradas. Registra la primera en «Registrar competición».', 'Registrar competición', "app.switchCompView('registrar')"); safeCreateIcons(); return; }
+        if(!items.length) { c.innerHTML = this.emptyStateHTML('Nada coincide con esa búsqueda.', 'Limpiar búsqueda', "document.getElementById('filter-competiciones').value=''; app.setFilter('competiciones','')", 'search-x', 'Sin resultados'); safeCreateIcons(); return; }
         c.innerHTML = items.map(item => `
             <div class="bg-[#1f1f23] p-5 rounded-lg border border-zinc-800 flex justify-between items-start">
                 <div class="w-full">
@@ -6949,6 +7006,7 @@ class AthleticsApp {
                 </div>
             </div>
         `).join('');
+        safeCreateIcons();
     }
 
     renderPBSummary(pbs) {

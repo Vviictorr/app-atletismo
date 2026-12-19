@@ -24,7 +24,7 @@
     <!-- Google Fonts -->
     <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
     
-    <link rel="stylesheet" href="styles.css?v=4.30">
+    <link rel="stylesheet" href="styles.css?v=4.31">
 
 </head>
 <body class="min-h-screen flex flex-col">
@@ -1057,6 +1057,15 @@
 
         <!-- TAB 4: COMPETICIONES -->
         <section id="tab-competiciones" class="space-y-6 tab-content hidden">
+            <!-- RONDA 4.31: sub-vistas Records y evolucion / Registrar
+                 competicion / Historial. Son las tarjetas de siempre,
+                 repartidas sin perder ni duplicar nada. -->
+            <div class="gym-subtabs comp-subtabs" id="comp-subtabs" role="tablist" aria-label="Secciones de competiciones">
+                <button type="button" class="gym-subtab comp-subtab active" data-comp-view="records" onclick="app.switchCompView('records')" role="tab" aria-selected="true">Récords y evolución</button>
+                <button type="button" class="gym-subtab comp-subtab" data-comp-view="registrar" onclick="app.switchCompView('registrar')" role="tab" aria-selected="false">Registrar competición</button>
+                <button type="button" class="gym-subtab comp-subtab" data-comp-view="historial" onclick="app.switchCompView('historial')" role="tab" aria-selected="false">Historial</button>
+            </div>
+            <div id="comp-view-records">
             <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 <div class="solid-card p-6 flex flex-col justify-between">
                     <div>
@@ -1072,7 +1081,9 @@
                     <div class="h-64 w-full"><canvas id="compChart"></canvas></div>
                 </div>
             </div>
+            </div>
 
+            <div id="comp-view-registrar" class="hidden">
             <div class="solid-card p-6">
                 <h2 class="text-lg font-bold mb-5 text-amber-500 flex items-center gap-2"><i data-lucide="flag" class="w-5 h-5"></i> Registrar Competición Oficial</h2>
                 <form id="form-competicion" class="space-y-5">
@@ -1083,8 +1094,8 @@
                             <input type="date" id="comp-fecha" required class="w-full px-4 py-2">
                         </div>
                         <div>
-                            <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Campeonato</label>
-                            <input type="text" id="comp-nombre" placeholder="Ej: Cto. Nacional" required class="w-full px-4 py-2">
+                            <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Nombre</label>
+                            <input type="text" id="comp-nombre" placeholder="Ej: Control FAM" required class="w-full px-4 py-2">
                         </div>
                         <div>
                             <label class="block text-xs uppercase font-bold text-zinc-500 mb-1.5">Disciplina</label>
@@ -1170,11 +1181,14 @@
                     <button type="submit" class="btn-primary bg-amber-500 hover:bg-amber-400 text-black font-bold px-6 py-2.5 rounded-lg text-sm transition">Registrar Competición Oficial</button>
                 </form>
             </div>
+            </div>
 
+            <div id="comp-view-historial" class="hidden">
             <div class="solid-card p-6">
                 <h3 class="font-bold text-base mb-4 text-white flex items-center gap-2"><i data-lucide="archive" class="w-5 h-5 text-zinc-400"></i> Historial de Competiciones</h3>
-                <input type="search" id="filter-competiciones" oninput="app.setFilter('competiciones', this.value)" placeholder="Buscar por campeonato, disciplina o fecha…" aria-label="Buscar en historial de competiciones" class="w-full px-4 py-2 mb-4 text-sm">
+                <input type="search" id="filter-competiciones" oninput="app.setFilter('competiciones', this.value)" placeholder="Buscar por nombre, disciplina o fecha…" aria-label="Buscar en historial de competiciones" class="w-full px-4 py-2 mb-4 text-sm">
                 <div id="lista-competiciones" class="space-y-3"></div>
+            </div>
             </div>
         </section>
 
@@ -1388,7 +1402,7 @@
         // previo, asi que no se recarga.
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
-                navigator.serviceWorker.register('./sw.js?v=4.30').then((reg) => {
+                navigator.serviceWorker.register('./sw.js?v=4.31').then((reg) => {
                     try { reg.update(); } catch (e) {}
                     if (reg) {
                         reg.addEventListener('updatefound', () => {
@@ -1414,6 +1428,6 @@
             });
         }
     </script>
-    <script type="module" src="app.js?v=4.30"></script>
+    <script type="module" src="app.js?v=4.31"></script>
 </body>
 </html>
