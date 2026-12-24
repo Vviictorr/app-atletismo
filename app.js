@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.31 · 19 dic 2026';
+const APP_VERSION = 'v4.32 · 23 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
 // y en silencio; Android puede agrupar o retrasar el repintado en
@@ -494,6 +494,10 @@ const BASE_EXERCISES = GROUP_ORDER.flatMap(g => EXERCISE_GROUPS[g]);
 
 // ==========================================
 // RONDA 4.13/4.14: tecnica animada por PATRONES de movimiento.
+// RONDA 4.32 (local, sin subir): 7 videos aprobados el 23 dic
+// (tiron corto, aperturas, hollow hold, rueda abdominal,
+// kettlebell swing, burpees y arranque). Quedan remo con
+// mancuerna y thrusters sin video.
 // Figura anatomica 3D oscura estilo Symmetry (musculatura realista,
 // pantalon blanco, discos claros, zonas trabajadas en voltio) en
 // video generado directamente, fluido y en bucle sin corte, desde
@@ -824,6 +828,76 @@ const TECHNIQUE_PATTERNS = {
             'Sube hasta puntillas empujando con la parte delantera del pie, sin doblar las rodillas ni balancear el torso; apóyate solo para equilibrarte.',
             'Pausa breve arriba apretando el gemelo y baja controlado hasta el estiramiento completo, sin rebotar en la parte baja.'
         ],
+    },
+    tironCorto: {
+        title: 'Tirón Corto de Lanzador',
+        asset: './technique-tiron-corto.js', videoVar: 'TECHNIQUE_TIRONCORTO_VIDEO', posterVar: 'TECHNIQUE_TIRONCORTO_POSTER', ratio: '480 / 320',
+        durationMs: 8000,
+        cues: [
+            'Boca arriba con toda la espalda y la cabeza apoyadas sobre un banco alto; el brazo lanzador va por arriba, extendido por detrás de la cabeza pasado el extremo del banco. Trabaja dorsal y pecho, con hombro frontal y tríceps de apoyo.',
+            'La mano agarra solo la goma y la pesa cuelga de ella, nunca agarrada en la mano; una sola mano durante todo el gesto.',
+            'Mini tirones seguidos de pocos centímetros, subiendo como mucho hasta la altura del resto del cuerpo sobre el banco, con el brazo siempre ahí arriba sin rotar; al bajar, deja que estire del todo por detrás de la cabeza. No es un pullover: la mano nunca llega sobre el pecho.'
+        ],
+    },
+    aperturas: {
+        title: 'Aperturas con mancuernas',
+        asset: './technique-aperturas.js', videoVar: 'TECHNIQUE_FLY_VIDEO', posterVar: 'TECHNIQUE_FLY_POSTER', ratio: '360 / 640', width: '240px',
+        durationMs: 6000,
+        cues: [
+            'Tumbado en banco plano con los pies firmes en el suelo, omóplatos juntos y una mancuerna en cada mano con las palmas mirándose. Trabaja el pecho, con el deltoides frontal de apoyo.',
+            'Abre los brazos a los lados a la altura del pecho describiendo un arco amplio, como abrazando un barril, con una flexión ligera de codo que se mantiene igual en todo el recorrido: si el codo se cierra al abrir o al juntar, se convierte en press.',
+            'Junta las mancuernas encima del pecho sin que se toquen, pausa breve y baja controlado hasta notar el estiramiento del pecho, sin bajar los codos por debajo del banco ni rebotar.'
+        ],
+    },
+    hollowHold: {
+        title: 'Hollow Hold',
+        asset: './technique-hollow-hold.js', videoVar: 'TECHNIQUE_HOLLOW_VIDEO', posterVar: 'TECHNIQUE_HOLLOW_POSTER', ratio: '360 / 640', width: '240px',
+        durationMs: 5000,
+        cues: [
+            'Boca arriba con la zona lumbar pegada al suelo durante todo el ejercicio: si se despega, sube un poco las piernas o flexiona las rodillas. Trabaja el abdomen, con los oblicuos de apoyo.',
+            'Hombros y cabeza ligeramente despegados, brazos extendidos junto a las orejas y piernas rectas y juntas a poca altura, pies en punta: el cuerpo forma una curva suave y larga, como un plátano, no una V.',
+            'Es isométrico: mantén la posición apretando el abdomen y respirando sin aguantar el aire; para la serie cuando la lumbar empiece a despegarse.'
+        ],
+    },
+    ruedaAbdominal: {
+        title: 'Rueda abdominal',
+        asset: './technique-rueda-abdominal.js', videoVar: 'TECHNIQUE_ABWHEEL_VIDEO', posterVar: 'TECHNIQUE_ABWHEEL_POSTER', ratio: '360 / 640', width: '240px',
+        durationMs: 6000,
+        cues: [
+            'De rodillas sobre una esterilla, manos agarrando la rueda bajo los hombros y glúteo apretado para que la cadera no se flexione. Trabaja el abdomen, con dorsal y hombros de apoyo.',
+            'Rueda hacia delante extendiendo brazos y cadera en una línea larga desde las rodillas hasta las manos, solo hasta donde puedas sin arquear la zona lumbar.',
+            'Vuelve rodando hacia las rodillas apretando el abdomen, sin sentarte sobre los talones ni tirar solo de brazos; si la espalda se arquea, acorta el recorrido.'
+        ],
+    },
+    kettlebellSwing: {
+        title: 'Kettlebell Swing',
+        asset: './technique-kettlebell-swing.js', videoVar: 'TECHNIQUE_KBSWING_VIDEO', posterVar: 'TECHNIQUE_KBSWING_POSTER', ratio: '360 / 640', width: '240px',
+        durationMs: 6000,
+        cues: [
+            'Es una bisagra de cadera, no una sentadilla: pies a la anchura de los hombros, cadera hacia atrás con la espalda neutra y las rodillas solo ligeramente flexionadas. Trabaja glúteo e isquios, con dorsal y abdomen de apoyo.',
+            'Deja caer la kettlebell entre las piernas con los brazos como cuerdas, pegados al cuerpo, y empuja la cadera hacia delante de golpe hasta extenderla del todo apretando el glúteo.',
+            'La pesa sube flotando solo hasta la altura del pecho por el empuje de cadera, sin tirar de brazos ni pasar de ahí; pies plantados sin despegar talones ni puntas.'
+        ],
+    },
+    burpees: {
+        title: 'Burpees',
+        asset: './technique-burpees.js', videoVar: 'TECHNIQUE_BURPEE_VIDEO', posterVar: 'TECHNIQUE_BURPEE_POSTER', ratio: '360 / 640', width: '240px',
+        durationMs: 7083,
+        cues: [
+            'Baja las manos al suelo y salta llevando los pies atrás hasta la plancha, con el cuerpo en línea recta y las manos bajo los hombros. Trabaja pecho, cuádriceps y glúteo, con tríceps, hombros y abdomen de apoyo.',
+            'Baja hasta que el pecho toque el suelo en cada repetición, sin hundir ni levantar la cadera.',
+            'Empuja con los brazos, salta juntando los pies junto a las manos, ponte de pie y salta con las manos por encima de la cabeza; aterriza suave y enlaza la siguiente repetición.'
+        ],
+    },
+    arranque: {
+        title: 'Arranque',
+        asset: './technique-arranque.js', videoVar: 'TECHNIQUE_SNATCH_VIDEO', posterVar: 'TECHNIQUE_SNATCH_POSTER', ratio: '360 / 640', width: '240px',
+        durationMs: 7000,
+        cues: [
+            'Agarre ancho, barra sobre el mediopié pegada a las espinillas, espalda neutra y pecho arriba; empuja el suelo con las piernas manteniendo los brazos rectos. Trabaja glúteo, cuádriceps e isquios, con dorsal, trapecio y hombros de apoyo.',
+            'Al pasar las rodillas extiende cadera, rodillas y tobillos de golpe, como un salto, encogiendo los hombros; la barra sube pegada al cuerpo en un solo movimiento, sin tirar de brazos.',
+            'Métete bajo la barra y recíbela encima de la cabeza con los brazos bloqueados en sentadilla completa, barra sobre la mitad del pie; ponte de pie del todo y baja la barra controlado hasta el suelo.'
+        ],
     }
 };
 function techniquePatternForExercise(name) {
@@ -858,6 +932,13 @@ function techniquePatternForExercise(name) {
     if (n.includes('aductores')) return 'aductores';
     if (n.includes('power clean')) return 'powerClean';
     if (n.includes('elevacion de gemelos')) return 'gemelos';
+    if (n.includes('tiron corto')) return 'tironCorto';
+    if (n.includes('aperturas')) return 'aperturas';
+    if (n.includes('hollow hold')) return 'hollowHold';
+    if (n.includes('rueda abdominal')) return 'ruedaAbdominal';
+    if (n.includes('kettlebell swing')) return 'kettlebellSwing';
+    if (n.includes('burpee')) return 'burpees';
+    if (n.includes('arranque') || n.includes('snatch')) return 'arranque';
     return null;
 }
 
