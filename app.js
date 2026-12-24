@@ -451,7 +451,7 @@ const GYM_DRAFT_KEY = 'athleticsPro_gymDraft_v1';
 const REST_TIMER_KEY = 'athleticsPro_restTimer_v1';
 // RONDA 4.6: marca de version visible (se pinta en Copia de seguridad).
 // Cambiar en cada ronda junto con la version de cache de sw.js.
-const APP_VERSION = 'v4.32 · 23 dic 2026';
+const APP_VERSION = 'v4.33 · 24 dic 2026';
 // RONDA 4.6: notificacion de descanso. Tag unico para reemplazar la
 // anterior; la notificacion se actualiza cada segundo reutilizando el mismo tag
 // y en silencio; Android puede agrupar o retrasar el repintado en
@@ -1667,6 +1667,12 @@ class AthleticsApp {
         this._guiaError = null;
         // RONDA 4.31: sub-vista de Competiciones, persistida en navState.
         this._compView = 'records';
+        // RONDA 4.33: subpagina del entreno en curso (0..n-1 ejercicios,
+        // n = resumen). Solo presentacion: vive en el borrador local y
+        // en navState, nunca en Firestore.
+        this._woPage = 0;
+        this._woMinimized = false;
+        this._restNextLabel = '';
         
         const today = new Date().toISOString().split('T')[0];
         ['esp-fecha', 'gym-fecha', 'test-gym-fecha', 'test-lanz-fecha', 'comp-fecha'].forEach(id => {
@@ -1700,6 +1706,7 @@ class AthleticsApp {
         // Firebase ni al usuario. Tras iniciar sesion se re-verifica
         // con la clave del usuario y se corrige si hace falta.
         this.restorePreAuthState();
+        this.initWoSwipe();
         this.updateAppVersionLabel();
         this.updateRestNotifButton();
         const lanzContainer = document.getElementById('intentos-lanz-container');
@@ -1863,6 +1870,11 @@ class AthleticsApp {
 
         document.getElementById('form-especifico')?.addEventListener('submit', (e) => { e.preventDefault(); this.saveEspecifico(); });
         document.getElementById('form-gym')?.addEventListener('submit', (e) => { e.preventDefault(); this.saveGym(); });
+        // RONDA 4.33: Enter en un input de serie no debe guardar el
+        // entreno desde una subpagina (fecha/nombre viven en el resumen).
+        document.getElementById('form-gym')?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && e.target.matches('input:not([type="submit"])')) e.preventDefault();
+        });
         document.getElementById('form-test-gym')?.addEventListener('submit', (e) => { e.preventDefault(); this.saveTestGym(); });
         document.getElementById('form-test-lanz')?.addEventListener('submit', (e) => { e.preventDefault(); this.saveTestLanzamiento(); });
         document.getElementById('form-competicion')?.addEventListener('submit', (e) => { e.preventDefault(); this.saveCompeticion(); });
@@ -1894,6 +1906,8 @@ class AthleticsApp {
             espView: ESP_VIEWS.includes(this._espView) ? this._espView : 'guia',
             // RONDA 4.31: sub-vista de Competiciones.
             compView: COMP_VIEWS.includes(this._compView) ? this._compView : 'records',
+            // RONDA 4.33: subpagina del entreno (respaldo del borrador).
+            woPage: Number.isInteger(this._woPage) ? this._woPage : 0,
             guiaDisciplina: guiaDisciplinaMeta(this._guiaDisciplina) ? this._guiaDisciplina : null,
             guiaFase: (typeof this._guiaFase === 'string' && this._guiaFase) ? this._guiaFase : null,
             savedAt: Date.now()
@@ -2087,6 +2101,10 @@ class AthleticsApp {
     // Víctor en Inicio con el banner escondido en Gimnasio: se enseña
     // el banner para que pueda continuar a mano.
     restoreNavState() {
+        // RONDA 4.33: la subpagina guardada en navState es el respaldo;
+        // si el borrador trae la suya, manda el borrador.
+        const navPre = this.readNavState();
+        if (navPre && Number.isInteger(navPre.woPage)) this._woPage = navPre.woPage;
         const draft = this.checkGymDraft({ showBanner: false });
         if (draft) {
             let ok = false;
@@ -2180,6 +2198,9 @@ class AthleticsApp {
         // RONDA 4.1 (bug 9): empezar un entreno nuevo descarta el borrador
         // viejo (si se queria continuar, ya se habria usado "Continuar").
         this.clearGymDraft();
+        this._woPage = 0;
+        this._woMinimized = false;
+        this.renderWoPager();
         this.startSessionClock();
         this.showToast("⏱️ ¡Entrenamiento iniciado! Cronómetro en marcha");
     }
@@ -2195,6 +2216,9 @@ class AthleticsApp {
 
         document.getElementById('gym-active-workspace')?.classList.add('hidden');
         document.getElementById('gym-preworkout-launcher')?.classList.remove('hidden');
+        this._woPage = 0;
+        this._woMinimized = false;
+        this.renderWoPager();
         this.showToast("Entrenamiento cancelado");
     }
 
@@ -2283,7 +2307,9 @@ class AthleticsApp {
             userId: this.currentUser?.uid || null,
             fecha: document.getElementById('gym-fecha')?.value || '',
             nombre, sessionStartTimestamp: this.sessionStartTimestamp,
-            ejercicios, rest: restSnap
+            ejercicios, rest: restSnap,
+            // RONDA 4.33: subpagina en la que estaba (solo borrador local).
+            page: Number.isInteger(this._woPage) ? this._woPage : 0
         };
     }
 
@@ -2476,7 +2502,12 @@ class AthleticsApp {
             } else {
                 this.restoreRestTimer();
             }
+            // RONDA 4.33: volver a la misma subpagina (borrador manda;
+            // si es un borrador viejo sin page, la de navState).
+            if (Number.isInteger(draft.page)) this._woPage = draft.page;
+            this._woMinimized = false;
             this.updateLiveGymStats();
+            this.renderWoPager();
             this.showToast('Entreno recuperado donde lo dejaste', 'success');
             return true;
         } catch (e) {
@@ -2490,6 +2521,7 @@ class AthleticsApp {
     // El tick arranca siempre que haya un descanso activo restaurado.
     applyRestSnapshot(snap) {
         if (!snap) return false;
+        this._restNextLabel = '';
         this.restTotal = snap.total || 90;
         this.restExerciseName = snap.exercise || 'Descanso';
         if (snap.paused) {
@@ -3294,13 +3326,14 @@ class AthleticsApp {
         this._restHideTimer = setTimeout(() => { this._restHideTimer = null; this.stopRestTimer(); }, 2500);
     }
 
-    startRestTimer(seconds, exerciseName = 'Descanso') {
+    startRestTimer(seconds, exerciseName = 'Descanso', nextLabel = '') {
         const sec = parseInt(seconds) || 90;
         if (this.restInterval) clearInterval(this.restInterval);
         if (this._restHideTimer) { clearTimeout(this._restHideTimer); this._restHideTimer = null; }
 
         this.restTotal = sec;
         this.restExerciseName = exerciseName || 'Descanso';
+        this._restNextLabel = nextLabel || '';
         this.restPaused = false;
         this.restPausedRemaining = 0;
         // Hora de fin, no contador: esto es lo que sobrevive al 2º plano.
@@ -3364,9 +3397,15 @@ class AthleticsApp {
         if (barEl) document.body.classList.toggle('tiene-descanso', !barEl.classList.contains('hidden'));
 
         if (pauseBtn) {
-            pauseBtn.innerHTML = `<i data-lucide="${this.restPaused ? 'play' : 'pause'}" class="w-4 h-4"></i>`;
+            pauseBtn.innerHTML = `<i data-lucide="${this.restPaused ? 'play' : 'pause'}" class="w-4 h-4"></i><span class="rest-pause-label">${this.restPaused ? 'Reanudar' : 'Pausar'}</span>`;
             safeCreateIcons();
         }
+        // RONDA 4.33: textos del overlay (de cuanto es el descanso y
+        // que serie viene despues). Fuera del entreno van ocultos.
+        const totalLbl = document.getElementById('rest-total-label');
+        if (totalLbl) totalLbl.textContent = this.restTotal > 0 ? `de ${fmtMMSS(this.restTotal)}` : '';
+        const nextLbl = document.getElementById('rest-next-label');
+        if (nextLbl) nextLbl.textContent = this._restNextLabel || '';
     }
 
     adjustRestTimer(delta) {
@@ -3496,13 +3535,16 @@ class AthleticsApp {
         const prog = card.querySelector('.gym-rank-progress');
         const ejName = card.querySelector('.gym-ej-nombre')?.value;
         if (!ejName) return;
+        const gem = card.querySelector('.wo-gem');
         if (this.cardExerciseType(card) === 'tiempo') {
+            if (gem) gem.style.background = 'var(--surface-2)';
             if (pill) { pill.textContent = 'Tiempo · sin rango'; pill.style.background = 'rgba(39,39,42,0.5)'; pill.style.color = '#a1a1aa'; pill.style.borderColor = '#3f3f46'; }
             if (prog) prog.innerHTML = `<div class="text-[11px] text-zinc-400">Ejercicio de tiempo: no usa 1RM ni rangos. Cronometra cada serie.</div>`;
             return;
         }
         const best1RM = effective1RM != null ? effective1RM : this.getBest1RMForExercise(ejName);
         const rank = this.calculateExerciseRank(ejName, best1RM, this.data.bodyWeight);
+        if (gem) gem.style.background = `linear-gradient(135deg, ${rank.color}, var(--accent))`;
         if (pill) {
             pill.className = `gym-ex-rank-pill text-[10px] font-black px-2.5 py-1 rounded-md uppercase ${rank.isOlympic ? 'rank-olympic-pill' : ''}`;
             pill.style.background = rank.bg; pill.style.color = rank.color; pill.style.borderColor = rank.border;
@@ -3560,8 +3602,7 @@ class AthleticsApp {
                 : `<div class="col-span-1 text-center">Set</div><div class="col-span-3 text-center">Anterior</div><div class="col-span-3 text-center">Kilos</div><div class="col-span-2 text-center">Reps</div><div class="col-span-3 text-right pr-1">Hecho / Timer</div>`;
         }
         card.querySelectorAll('.gym-type-btn').forEach(b => {
-            const active = b.dataset.extype === type;
-            b.className = `gym-type-btn px-2.5 py-1 text-[11px] font-black rounded-lg border transition ${active ? 'bg-amber-500 text-black border-amber-500' : 'bg-zinc-800 text-zinc-300 border-zinc-700 hover:bg-zinc-700'}`;
+            b.classList.toggle('wo-seg-on', b.dataset.extype === type);
         });
         if (list) {
             list.innerHTML = Array.from({ length: count }, (_, i) =>
@@ -3693,59 +3734,74 @@ class AthleticsApp {
         div.className = "gym-ex-card space-y-3";
         div.dataset.exType = mode;
 
+        // RONDA 4.33: cabecera tipo Symmetry (grupo, nombre grande,
+        // rango/gema, menu ••• con buscador/cambiar/quitar, Tecnica +
+        // Peso/Tiempo, descanso). Las clases que usa la logica
+        // (gym-ej-nombre, gym-ej-search, gym-ex-rest, gym-type-btn...)
+        // son las mismas de antes.
         div.innerHTML = `
-            <div class="gym-ex-head flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-zinc-800/80">
-                <div class="flex flex-wrap items-center gap-2 flex-1">
-                    <div class="gym-ex-controls flex items-center gap-1.5 flex-1 min-w-[220px]">
-                        <input type="search" class="gym-ej-search w-full sm:w-64 px-3 py-2.5 text-sm" placeholder="Buscar ejercicio…" aria-label="Buscar ejercicio" oninput="app.onGymExerciseSearch(this)">
-                        <select onchange="app.onGymExerciseChange(this)" class="gym-ej-nombre hidden" aria-hidden="true" tabindex="-1">
-                        ${optionsHTML}
-                    </select>
-                        <button type="button" onclick="app.openExercisePicker(this.closest('.gym-ex-card'))" class="gym-ej-picker-btn flex-1 min-h-[44px] px-3 py-1.5 text-sm font-black border border-zinc-700 rounded-lg bg-[#0b0b0c] text-white flex items-center justify-between gap-2" aria-label="Elegir ejercicio">
-                            <span class="gym-ej-picker-label truncate">${selectedEj}</span>
-                            <i data-lucide="chevron-down" class="w-4 h-4 shrink-0"></i>
-                        </button>
-                    </div>
-                    <span class="gym-ex-rank-pill text-[10px] font-black px-2.5 py-1 rounded-md uppercase"></span>
-                    <button type="button" onclick="app.toggleTechnique(this.closest('.gym-ex-card'))" class="gym-technique-btn hidden px-2.5 py-1 text-[11px] font-black rounded-lg border transition" aria-expanded="false">
-                        <i data-lucide="play" class="w-3.5 h-3.5"></i> Técnica
+            <div class="wo-card-head">
+                <div class="wo-gem" aria-hidden="true"><i data-lucide="dumbbell" class="w-5 h-5"></i></div>
+                <div class="wo-card-title">
+                    <span class="wo-group-pill">${escapeHtml(this.exerciseGroupLabel(selectedEj))}</span>
+                    <button type="button" onclick="app.openExercisePicker(this.closest('.gym-ex-card'))" class="gym-ej-picker-btn wo-ex-name" aria-label="Elegir ejercicio">
+                        <span class="gym-ej-picker-label">${escapeHtml(selectedEj)}</span>
                     </button>
-                    <div class="flex items-center gap-1" role="group" aria-label="Tipo de ejercicio">
-                        <button type="button" data-extype="peso" onclick="app.setCardExerciseType(this.closest('.gym-ex-card'), 'peso')" class="gym-type-btn px-2.5 py-1 text-[11px] font-black rounded-lg border transition ${mode === 'peso' ? 'bg-amber-500 text-black border-amber-500' : 'bg-zinc-800 text-zinc-300 border-zinc-700 hover:bg-zinc-700'}">Peso</button>
-                        <button type="button" data-extype="tiempo" onclick="app.setCardExerciseType(this.closest('.gym-ex-card'), 'tiempo')" class="gym-type-btn px-2.5 py-1 text-[11px] font-black rounded-lg border transition ${mode === 'tiempo' ? 'bg-amber-500 text-black border-amber-500' : 'bg-zinc-800 text-zinc-300 border-zinc-700 hover:bg-zinc-700'}">Tiempo</button>
-                    </div>
+                    <span class="gym-ex-rank-pill text-[10px] font-black px-2.5 py-1 rounded-md uppercase"></span>
                 </div>
-
-                <div class="flex items-center gap-2">
-                    <div class="flex items-center gap-1 bg-[#0b0b0c] px-2 py-1 rounded-lg border border-zinc-800" title="Tiempo de descanso tras cada serie">
-                        <i data-lucide="timer" class="w-3.5 h-3.5 text-amber-400"></i>
-                        <select class="gym-ex-rest bg-transparent text-xs font-bold text-amber-400">
-                            <option value="45" ${defaultRest == '45' ? 'selected' : ''}>45s</option>
-                            <option value="60" ${defaultRest == '60' ? 'selected' : ''}>60s</option>
-                            <option value="90" ${defaultRest == '90' ? 'selected' : ''}>90s</option>
-                            <option value="120" ${defaultRest == '120' ? 'selected' : ''}>120s</option>
-                            <option value="180" ${defaultRest == '180' ? 'selected' : ''}>180s</option>
-                            <option value="240" ${defaultRest == '240' ? 'selected' : ''}>240s</option>
-                        </select>
-                    </div>
-                    <button type="button" onclick="this.closest('.gym-ex-card').remove(); app.updateLiveGymStats(); app.scheduleDraftSave();" class="text-xs text-red-400 hover:text-red-300 px-2.5 py-1.5 bg-[#2a1215] rounded-lg border border-[#4a1c1f] flex items-center gap-1">
-                        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                <button type="button" onclick="app.toggleWoMenu(this)" class="wo-icon-btn wo-menu-btn" aria-label="Cambiar o quitar ejercicio" aria-expanded="false">•••</button>
+            </div>
+            <div class="wo-menu hidden">
+                <input type="search" class="gym-ej-search w-full px-3 py-2.5 text-sm" placeholder="Buscar ejercicio…" aria-label="Buscar ejercicio" oninput="app.onGymExerciseSearch(this)">
+                <select onchange="app.onGymExerciseChange(this)" class="gym-ej-nombre hidden" aria-hidden="true" tabindex="-1">
+                    ${optionsHTML}
+                </select>
+                <div class="wo-menu-actions">
+                    <button type="button" onclick="app.openExercisePicker(this.closest('.gym-ex-card'))" class="wo-btn-ghost wo-grow">Cambiar ejercicio</button>
+                    <button type="button" onclick="app.removeExerciseCard(this)" class="wo-btn-danger wo-grow">
+                        <i data-lucide="trash-2" class="w-4 h-4"></i> Quitar ejercicio
                     </button>
                 </div>
             </div>
 
             <div class="gym-rank-progress"></div>
+
+            <div class="wo-controls">
+                <button type="button" onclick="app.toggleTechnique(this.closest('.gym-ex-card'))" class="gym-technique-btn wo-technique-btn hidden" aria-expanded="false">
+                    <i data-lucide="play" class="w-4 h-4"></i> Técnica
+                </button>
+                <div class="wo-seg" role="group" aria-label="Tipo de ejercicio">
+                    <button type="button" data-extype="peso" onclick="app.setCardExerciseType(this.closest('.gym-ex-card'), 'peso')" class="gym-type-btn ${mode === 'peso' ? 'wo-seg-on' : ''}">Peso</button>
+                    <button type="button" data-extype="tiempo" onclick="app.setCardExerciseType(this.closest('.gym-ex-card'), 'tiempo')" class="gym-type-btn ${mode === 'tiempo' ? 'wo-seg-on' : ''}">Tiempo</button>
+                </div>
+            </div>
+            <div class="wo-rest-row">
+                <span class="wo-rest-lbl"><strong>Descanso tras serie</strong><span>Aviso en el móvil cada 1 s</span></span>
+                <select class="gym-ex-rest wo-rest-select" aria-label="Descanso tras cada serie">
+                    <option value="45" ${defaultRest == '45' ? 'selected' : ''}>45 s</option>
+                    <option value="60" ${defaultRest == '60' ? 'selected' : ''}>60 s</option>
+                    <option value="90" ${defaultRest == '90' ? 'selected' : ''}>90 s</option>
+                    <option value="120" ${defaultRest == '120' ? 'selected' : ''}>120 s</option>
+                    <option value="150" ${defaultRest == '150' ? 'selected' : ''}>150 s</option>
+                    <option value="180" ${defaultRest == '180' ? 'selected' : ''}>180 s</option>
+                    <option value="240" ${defaultRest == '240' ? 'selected' : ''}>240 s</option>
+                </select>
+            </div>
             <div class="gym-technique hidden" aria-live="polite"></div>
 
-            <div>
+            <div class="wo-series">
+                <div class="wo-series-head">
+                    <h3>Series</h3>
+                    <span>Toca el nº: W / F</span>
+                </div>
                 <div class="gym-series-header grid grid-cols-12 gap-2 text-[10px] uppercase font-bold text-zinc-500 px-2 mb-1.5">
                     ${headerHTML}
                 </div>
                 <div class="gym-series-list space-y-2">
                     ${rowsHTML}
                 </div>
-                <button type="button" onclick="app.agregarSerieGym(this)" class="mt-3 w-full py-1.5 bg-[#121216] hover:bg-zinc-800/80 text-amber-400 text-xs font-bold rounded-lg border border-dashed border-zinc-700 transition">
-                    + Añadir Serie
+                <button type="button" onclick="app.agregarSerieGym(this)" class="wo-add-serie">
+                    + Añadir serie
                 </button>
             </div>
         `;
@@ -3809,10 +3865,10 @@ class AthleticsApp {
                     </button>
                 </div>
                 <div class="col-span-3">
-                    <input type="number" step="0.5" value="${kg}" placeholder="${prevKg || 'kg'}" oninput="app.onSerieInputChange(this)" class="serie-kg w-full px-2 py-1.5 text-sm font-bold text-center border border-zinc-700 rounded bg-[#0b0b0c] text-white" required>
+                    <input type="number" step="0.5" value="${kg}" placeholder="${prevKg || 'kg'}" oninput="app.onSerieInputChange(this)" class="serie-kg w-full px-2 py-1.5 text-sm font-bold text-center border border-zinc-700 rounded bg-[#0b0b0c] text-white">
                 </div>
                 <div class="col-span-2">
-                    <input type="number" value="${reps}" placeholder="${prevReps || 'reps'}" oninput="app.onSerieInputChange(this)" class="serie-reps w-full px-2 py-1.5 text-sm font-bold text-center border border-zinc-700 rounded bg-[#0b0b0c] text-white" required>
+                    <input type="number" value="${reps}" placeholder="${prevReps || 'reps'}" oninput="app.onSerieInputChange(this)" class="serie-reps w-full px-2 py-1.5 text-sm font-bold text-center border border-zinc-700 rounded bg-[#0b0b0c] text-white">
                 </div>
                 <div class="col-span-3 flex items-center justify-end gap-1">
                     <span class="serie-pr-badge hidden text-[9px] font-black bg-amber-500 text-black px-1.5 py-0.5 rounded">PR</span>
@@ -3912,6 +3968,8 @@ class AthleticsApp {
         // RONDA 4.1 (picker): el boton visible muestra el ejercicio elegido.
         const label = card?.querySelector('.gym-ej-picker-label');
         if (label) label.textContent = ejName;
+        const groupPill = card?.querySelector('.wo-group-pill');
+        if (groupPill) groupPill.textContent = this.exerciseGroupLabel(ejName);
         this.recomputePRBadges(card);
         this.updateCardRank(card);
         this.renderTechnique(card);
@@ -3931,6 +3989,7 @@ class AthleticsApp {
                 }
             }
         });
+        this.renderWoPager();
         this.scheduleDraftSave();
     }
 
@@ -4018,9 +4077,27 @@ class AthleticsApp {
 
             const ejName = card.querySelector('.gym-ej-nombre').value;
             const restSecs = card.querySelector('.gym-ex-rest')?.value || 90;
-            this.startRestTimer(restSecs, ejName);
+            // RONDA 4.33: el overlay de descanso dice que viene despues.
+            const rows = Array.from(card.querySelectorAll('.serie-row'));
+            const nextRow = rows[rows.indexOf(row) + 1];
+            let nextLabel = '';
+            if (nextRow) {
+                const nKg = nextRow.querySelector('.serie-kg')?.value;
+                const nReps = nextRow.querySelector('.serie-reps')?.value;
+                nextLabel = nextRow.querySelector('.serie-kg')
+                    ? `Siguiente: serie ${nextRow.dataset.setnum || ''}${nKg && nReps ? ` · ${nKg} kg × ${nReps}` : ''}`
+                    : `Siguiente: serie ${nextRow.dataset.setnum || ''} de tiempo`;
+            } else {
+                const cards = this.woCards();
+                const nextCard = cards[cards.indexOf(card) + 1];
+                nextLabel = nextCard
+                    ? `Siguiente ejercicio: ${nextCard.querySelector('.gym-ej-nombre')?.value || ''}`
+                    : 'Última serie del entreno';
+            }
+            this.startRestTimer(restSecs, ejName, nextLabel);
 
-            if (!row.querySelector('.serie-pr-badge')?.classList.contains('hidden')) {
+            const prBadge = row.querySelector('.serie-pr-badge');
+            if (prBadge && !prBadge.classList.contains('hidden')) {
                 this.showToast(`🔥 ¡NUEVO RÉCORD (PR) en ${ejName}!`);
             }
         } else {
@@ -4109,7 +4186,194 @@ class AthleticsApp {
         if (setsEl) setsEl.textContent = `${doneSets} / ${totalSets}`;
         if (volEl) volEl.textContent = `${Math.round(volume).toLocaleString()} kg`;
         if (timeEl) timeEl.textContent = fmtMMSS(totalTimeSec);
+        // RONDA 4.33: miniaturas/puntos/resumen se recalculan con las
+        // series (marcar la ultima pone el check verde; desmarcar una
+        // lo quita), sin tocar la logica de guardado.
+        this.renderWoPager();
         this.scheduleDraftSave();
+    }
+
+    // ==========================================
+    // RONDA 4.33: ENTRENAMIENTO A PANTALLA COMPLETA TIPO SYMMETRY
+    // Cada tarjeta .gym-ex-card existente es una subpagina; el resumen
+    // (#wo-summary-page) es la ultima. Solo presentacion: el estado
+    // sigue viviendo en las tarjetas (series, checks, tipos W/F) y el
+    // guardado/PR/rangos/borrador funcionan como antes.
+    // ==========================================
+    woCards() {
+        return Array.from(document.querySelectorAll('#gym-ejercicios-container .gym-ex-card'));
+    }
+    exerciseGroupLabel(name) {
+        const group = EXERCISE_GROUP_MAP[name] || this._customGroups[name] || 'Full Body / Otros';
+        const sub = subgroupForExercise(name);
+        return sub && sub !== group ? `${group} · ${sub}` : group;
+    }
+    toggleWoMinimized() {
+        this._woMinimized = !this._woMinimized;
+        this.renderWoPager();
+    }
+    toggleWoMenu(btn) {
+        const card = btn.closest('.gym-ex-card');
+        const menu = card?.querySelector('.wo-menu');
+        if (!menu) return;
+        const open = menu.classList.toggle('hidden') === false;
+        btn.setAttribute('aria-expanded', String(open));
+        if (open) safeCreateIcons();
+    }
+    removeExerciseCard(btn) {
+        const card = btn.closest('.gym-ex-card');
+        if (!card) return;
+        const idx = this.woCards().indexOf(card);
+        card.remove();
+        // Si se quita el ejercicio en el que estabas, quedarse en la
+        // misma posicion (o en el anterior si era el ultimo).
+        if (idx >= 0 && this._woPage > idx) this._woPage -= 1;
+        this.updateLiveGymStats();
+        this.scheduleDraftSave();
+    }
+    goWoPage(i) {
+        const total = this.woCards().length + 1; // ejercicios + resumen
+        this._woPage = Math.max(0, Math.min(total - 1, Number.isInteger(i) ? i : 0));
+        this.renderWoPager();
+        const scroller = this._woPage >= this.woCards().length
+            ? document.getElementById('wo-summary-page')
+            : document.getElementById('gym-ejercicios-container');
+        if (scroller) scroller.scrollTop = 0;
+        // Persistir la subpagina ya (borrador + navState), sin esperar
+        // al debounce: recargar vuelve a esta misma subpagina.
+        this.persistNavState();
+        this.saveDraftNow();
+    }
+    woNext() {
+        const n = this.woCards().length;
+        if (this._woPage < n) { this.goWoPage(this._woPage + 1); return; }
+        // En el resumen, el boton principal finaliza y guarda (mismo
+        // submit de siempre, con fecha/nombre obligatorios visibles).
+        document.getElementById('form-gym')?.requestSubmit();
+    }
+    initWoSwipe() {
+        const ws = document.getElementById('gym-active-workspace');
+        if (!ws || this._woSwipeBound) return;
+        this._woSwipeBound = true;
+        let startX = null, startY = null;
+        ws.addEventListener('touchstart', (e) => {
+            const t = e.touches[0];
+            startX = t.clientX; startY = t.clientY;
+        }, { passive: true });
+        ws.addEventListener('touchend', (e) => {
+            if (startX == null) return;
+            const t = e.changedTouches[0];
+            const dx = t.clientX - startX;
+            const dy = t.clientY - startY;
+            startX = startY = null;
+            if (Math.abs(dx) < 60 || Math.abs(dy) > 60) return;
+            // No robar el gesto a inputs, selects ni a la fila de
+            // miniaturas (que se desplaza en horizontal).
+            if (e.target.closest('input, select, textarea, .wo-thumbs, .gym-technique')) return;
+            this.goWoPage(this._woPage + (dx < 0 ? 1 : -1));
+        }, { passive: true });
+    }
+    renderWoPager() {
+        const ws = document.getElementById('gym-active-workspace');
+        if (!ws) return;
+        const cards = this.woCards();
+        const n = cards.length;
+        const total = n + 1;
+        if (!Number.isInteger(this._woPage)) this._woPage = 0;
+        this._woPage = Math.max(0, Math.min(total - 1, this._woPage));
+        const page = this._woPage;
+        const active = this.isWorkoutActive && !ws.classList.contains('hidden');
+        document.body.classList.toggle('wo-active', active && !this._woMinimized);
+        document.body.classList.toggle('wo-minimized', active && !!this._woMinimized);
+        cards.forEach((card, i) => card.classList.toggle('hidden', i !== page));
+        document.getElementById('wo-summary-page')?.classList.toggle('hidden', page !== n);
+        document.getElementById('gym-ejercicios-container')?.classList.toggle('hidden', page === n);
+
+        const label = document.getElementById('wo-page-label');
+        if (label) label.textContent = page === n
+            ? 'Resumen · última subpágina'
+            : `Ejercicio ${page + 1} de ${n} · desliza o usa las flechas`;
+
+        // Miniaturas: series hechas/total; completado = atenuada con
+        // check verde en la esquina (se recalcula en cada render).
+        const thumbs = document.getElementById('wo-thumbs');
+        if (thumbs) {
+            const initials = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2)
+                .map(w => w[0].toUpperCase()).join('') || '?';
+            thumbs.innerHTML = cards.map((card, i) => {
+                const name = card.querySelector('.gym-ej-nombre')?.value || 'Ejercicio';
+                const rows = card.querySelectorAll('.serie-row');
+                const done = Array.from(rows).filter(r => r.dataset.done === 'true').length;
+                const complete = rows.length > 0 && done === rows.length;
+                return `<button type="button" role="tab" aria-selected="${i === page}" onclick="app.goWoPage(${i})"
+                    class="wo-thumb ${complete ? 'wo-thumb-done' : ''} ${i === page ? 'wo-thumb-on' : ''}"
+                    aria-label="${escapeHtml(name)}: ${done} de ${rows.length} series${complete ? ', ejercicio completado' : ''}">
+                    ${complete ? '<span class="wo-thumb-badge" aria-hidden="true">✓</span>' : ''}
+                    <span class="wo-thumb-ini" aria-hidden="true">${escapeHtml(initials(name))}</span>
+                    <span class="wo-thumb-name">${escapeHtml(name)}</span>
+                    <span class="wo-thumb-count">${done}/${rows.length} series</span>
+                </button>`;
+            }).join('')
+            + `<button type="button" role="tab" aria-selected="${page === n}" onclick="app.goWoPage(${n})"
+                    class="wo-thumb wo-thumb-summary ${page === n ? 'wo-thumb-on' : ''}" aria-label="Resumen del entreno">
+                    <span class="wo-thumb-ini" aria-hidden="true">✓</span>
+                    <span class="wo-thumb-name">Resumen</span>
+                    <span class="wo-thumb-count">guardar</span>
+                </button>`
+            + `<button type="button" onclick="app.addExerciseFromPicker()" class="wo-thumb wo-thumb-add" aria-label="Añadir ejercicio">
+                    <span class="wo-thumb-ini" aria-hidden="true">+</span>
+                    <span class="wo-thumb-name">Añadir</span>
+                </button>`;
+        }
+        const dots = document.getElementById('wo-dots');
+        if (dots) dots.innerHTML = Array.from({ length: total }, (_, i) =>
+            `<span class="wo-dot ${i === page ? 'wo-dot-on' : ''}"></span>`).join('');
+
+        const minBtn = document.getElementById('wo-minimize');
+        if (minBtn) {
+            const icon = this._woMinimized ? 'chevron-up' : 'chevron-down';
+            if (minBtn.dataset.icon !== icon) {
+                minBtn.dataset.icon = icon;
+                minBtn.innerHTML = `<i data-lucide="${icon}" class="w-5 h-5"></i>`;
+                safeCreateIcons();
+            }
+        }
+        const prev = document.getElementById('wo-prev');
+        if (prev) prev.disabled = page === 0;
+        const next = document.getElementById('wo-next');
+        if (next) next.textContent = page === n ? 'Finalizar y guardar'
+            : (page === n - 1 ? 'Terminar →' : 'Siguiente →');
+
+        // Resumen: una fila por ejercicio, tocable para volver a el.
+        const list = document.getElementById('wo-summary-list');
+        if (list) {
+            list.innerHTML = cards.length ? cards.map((card, i) => {
+                const name = card.querySelector('.gym-ej-nombre')?.value || 'Ejercicio';
+                const rows = Array.from(card.querySelectorAll('.serie-row'));
+                const done = rows.filter(r => r.dataset.done === 'true').length;
+                const complete = rows.length > 0 && done === rows.length;
+                let best = '';
+                if (this.cardExerciseType(card) === 'tiempo') {
+                    const secs = rows.map(r => Math.round(this.getRowTimeSec(r))).filter(x => x > 0);
+                    if (secs.length) best = `mejor ${fmtMMSS(Math.max(...secs))}`;
+                } else {
+                    let bestEst = 0;
+                    rows.forEach(r => {
+                        const kg = parseFloat(r.querySelector('.serie-kg')?.value) || 0;
+                        const reps = parseInt(r.querySelector('.serie-reps')?.value) || 0;
+                        const est = kg * (1 + 0.0333 * reps);
+                        if (kg > 0 && reps > 0 && est > bestEst) { bestEst = est; best = `mejor ${kg} × ${reps}`; }
+                    });
+                }
+                const hasPR = !!card.querySelector('.serie-pr-badge:not(.hidden)');
+                return `<button type="button" onclick="app.goWoPage(${i})" class="wo-summary-row">
+                    <span class="wo-summary-row-main"><strong>${escapeHtml(name)}</strong>
+                    <span>${done}/${rows.length} series${best ? ' · ' + escapeHtml(best) : ''}</span></span>
+                    ${hasPR ? '<span class="wo-pr-badge">PR</span>' : ''}
+                    <span class="wo-summary-check ${complete ? 'wo-summary-check-on' : ''}" aria-hidden="true">✓</span>
+                </button>`;
+            }).join('') : '<p class="wo-hint">Aún no hay ejercicios. Añade uno con «+ Ejercicio».</p>';
+        }
     }
 
     cargarRutinaPlantilla() {
@@ -4157,6 +4421,8 @@ class AthleticsApp {
         chosen.ejercicios.forEach(item => {
             this.agregarEjercicioGym(item.ejercicio, item.series, item.rest || '90', item.tipo || null);
         });
+        this._woPage = 0;
+        this.renderWoPager();
         this.showToast(`Rutina "${chosen.nombre}" cargada`);
     }
 
@@ -4652,6 +4918,11 @@ class AthleticsApp {
         this._pendingDraft = null;
         this._dataLoaded = false;
         document.body.classList.remove('tiene-descanso');
+        this._woPage = 0;
+        this._woMinimized = false;
+        document.getElementById('gym-active-workspace')?.classList.add('hidden');
+        document.getElementById('gym-preworkout-launcher')?.classList.remove('hidden');
+        this.renderWoPager();
         signOut(auth);
     }
 
@@ -5497,9 +5768,10 @@ class AthleticsApp {
         } else if (target.kind === 'add') {
             this.closeExercisePicker();
             this.agregarEjercicioGym(name);
+            // RONDA 4.33: el ejercicio nuevo es su propia subpagina y
+            // se salta directo a ella (antes: scroll hasta la tarjeta).
             const cards = document.querySelectorAll('#gym-ejercicios-container .gym-ex-card');
-            const last = cards[cards.length - 1];
-            if (last) setTimeout(() => last.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
+            this.goWoPage(cards.length - 1);
             return;
         } else if (target.kind === 'select' && target.selectId) {
             const sel = document.getElementById(target.selectId);
@@ -5731,6 +6003,9 @@ class AthleticsApp {
             this.resetGymFormToDefault();
             document.getElementById('gym-active-workspace')?.classList.add('hidden');
             document.getElementById('gym-preworkout-launcher')?.classList.remove('hidden');
+            this._woPage = 0;
+            this._woMinimized = false;
+            this.renderWoPager();
         }
         this.updateCompeticionForm();
         this.showToast('Edición cancelada', 'info');
@@ -5843,7 +6118,10 @@ class AthleticsApp {
                 });
             });
             if (!(item.ejercicios || []).length) this.resetGymFormToDefault();
+            this._woPage = 0;
+            this._woMinimized = false;
             this.updateLiveGymStats();
+            this.renderWoPager();
             this.markEditing('form-gym');
             document.getElementById('form-gym')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
         }
@@ -6312,6 +6590,9 @@ class AthleticsApp {
 
         document.getElementById('gym-active-workspace')?.classList.add('hidden');
         document.getElementById('gym-preworkout-launcher')?.classList.remove('hidden');
+        this._woPage = 0;
+        this._woMinimized = false;
+        this.renderWoPager();
 
         this.renderAll();
         if (wasEditingGym) this.clearEditUI();
